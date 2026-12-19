@@ -291,7 +291,9 @@ cpdef lm_aggregate(double[:,:] data, str sorting, double tol=0.5):
     cdef unsigned int lab=0, nr_dist=0, num_group
     cdef double[:] clustc # starting point coordinates
     cdef double dist
-    cdef list labels = [-1]*len_ind
+    cdef np.intp_t[::1] labels = np.full(len_ind, -1, dtype=np.intp)
+    cdef double tol_sq = tol**2
+    cdef Py_ssize_t block
     cdef list splist = list() # list of starting points
     cdef Py_ssize_t i, j, coord
     
@@ -334,12 +336,21 @@ cpdef lm_aggregate(double[:,:] data, str sorting, double tol=0.5):
                 break       
             
             dist = 0
-            for coord in range(fdim):
-                dist += (clustc[coord] - data[j,coord])**2
-            
+            if fdim <= 16:
+                for coord in range(fdim):
+                    dist += (clustc[coord] - data[j,coord])**2
+            else:
+                # Partial squared distances cannot decrease. Check once per
+                # block and count the candidate even when rejected early.
+                for block in range(0, fdim, 16):
+                    for coord in range(block, min(block + 16, fdim)):
+                        dist += (clustc[coord] - data[j,coord])**2
+                    if dist > tol_sq:
+                        break
+
             nr_dist += 1
             
-            if dist <= tol**2:
+            if dist <= tol_sq:
                 num_group += 1
                 labels[j] = lab
 
@@ -348,4 +359,4 @@ cpdef lm_aggregate(double[:,:] data, str sorting, double tol=0.5):
 
         lab += 1
   
-    return labels, splist, nr_dist, np.asarray(ind), np.asarray(sort_vals), np.asarray(data), None
+    return np.asarray(labels).tolist(), splist, nr_dist, np.asarray(ind), np.asarray(sort_vals), np.asarray(data), None

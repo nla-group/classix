@@ -51,7 +51,7 @@ packages = ["classix"]
 license-files = []
 
 [tool.setuptools.package-data]
-classix = ["*.pyx", "*.pxd", "*.cpp"]
+classix = ["*.pyx", "*.pxd", "*.pxi", "*.cpp"]
 
 [tool.setuptools.dynamic]
 version = { attr = "classix.__version__" }

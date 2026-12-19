@@ -107,38 +107,35 @@ def merge_tanimoto(spdata, group_sizes, sort_vals_sp, agg_labels_sp, radius, mer
                     label_sp[label_sp == lbl] = minlab
 
         
-    ul = np.unique(label_sp)
-    group_sizes_arr = np.array(group_sizes)
-    cluster_sizes = {lbl: np.sum(group_sizes_arr[label_sp == lbl]) for lbl in ul}
-    
-    small_clusters = [lbl for lbl, size in cluster_sizes.items() if size < minPts]
-    
-    if small_clusters:
+    # Accumulate once in sorted label order, keeping integer sample counts.
+    unique_labels, inverse = np.unique(label_sp, return_inverse=True)
+    counts = np.zeros(len(unique_labels), dtype=np.int64)
+    np.add.at(counts, inverse.reshape(-1), group_sizes)
+    small = counts < minPts
+    small_groups = small[inverse.reshape(-1)]
+    if np.any(small) and not np.all(small):
         label_sp_fixed = label_sp.copy()
-        
-        for cluster_id in small_clusters:
-            group_ids = np.where(label_sp_fixed == cluster_id)[0]
-            for gid in group_ids:
-                xi = spdata[gid, :].astype(np.float64)
-                ips = np.zeros(n_groups, dtype=np.float64)
-                
-                spsubmatxvec(
-                    spdatas_data, spdatas_indptr, spdatas_indices,
-                    0, n_groups, xi, ips
-                )
-                
-                denom = sort_vals_sp[gid] + sort_vals_sp - ips
-                denom[denom == 0] = 1e-15
-                dist = 1 - ips / denom
-                
-                sorted_indices = np.argsort(dist, kind='stable')
-                for target_gid in sorted_indices:
-                    target_cluster = label_sp_fixed[target_gid]
-                    if cluster_sizes[target_cluster] >= minPts:
-                        label_sp[gid] = target_cluster
-                        Adj[gid, target_gid] = 2 
-                        Adj[target_gid, gid] = 2
-                        break
+        for gid in np.flatnonzero(small_groups):
+            xi = spdata[gid, :].astype(np.float64)
+            ips = np.zeros(n_groups, dtype=np.float64)
+
+            spsubmatxvec(
+                spdatas_data, spdatas_indptr, spdatas_indices,
+                0, n_groups, xi, ips
+            )
+
+            denom = sort_vals_sp[gid] + sort_vals_sp - ips
+            denom[denom == 0] = 1e-15
+            dist = 1 - ips / denom
+
+            sorted_indices = np.argsort(dist, kind='stable')
+            for target_gid in sorted_indices:
+                target_cluster = label_sp_fixed[target_gid]
+                if not small_groups[target_gid]:
+                    label_sp[gid] = target_cluster
+                    Adj[gid, target_gid] = 2
+                    Adj[target_gid, gid] = 2
+                    break
 
     final_ul = np.unique(label_sp)
     final_map = {old: new for new, old in enumerate(final_ul)}

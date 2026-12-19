@@ -9,8 +9,111 @@
 # Python implementation for group merging
 
 import collections
+from functools import lru_cache
 import numpy as np
 from scipy.special import betainc, gamma
+
+
+class _Components:
+    """Disjoint sets with path halving and the minimum label as root."""
+
+    def __init__(self, n):
+        self.parent = list(range(n))
+
+    def find(self, i):
+        parent = self.parent
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(self, indices):
+        # Merge only selected labels. The search anchor can be absent.
+        if len(indices) < 2:
+            return
+        root = self.find(indices[0])
+        for i in indices[1:]:
+            other = self.find(i)
+            if other < root:
+                self.parent[root] = other
+                root = other
+            elif root < other:
+                self.parent[other] = root
+
+    def roots(self):
+        return np.fromiter(map(self.find, range(len(self.parent))), dtype=np.intp)
+
+
+def _initial_components(start_labels):
+    """Map even nonstandard group labels to ordered, bounded parent indices."""
+    ids = np.arange(len(start_labels), dtype=np.intp)
+    if np.array_equal(start_labels, ids):
+        return ids, True
+    return np.unique(start_labels, return_inverse=True)[1].reshape(-1), False
+
+
+def _finish_distance_merge(roots, canonical, labels, sizes, centers, norms, min_pts):
+    """Compress component IDs, count samples and redistribute small clusters."""
+    unique, inverse = np.unique(roots, return_inverse=True)
+    merged = inverse.reshape(-1).astype(labels.dtype, copy=False)
+    counts = np.zeros(len(unique), dtype=np.int64)
+    np.add.at(counts, merged, sizes.astype(np.int64, copy=False))
+
+    # Aggregation numbers groups by first appearance. Minimum-label roots
+    # preserve that order, including Counter iteration for verbose output.
+    if canonical:
+        keys = np.arange(len(counts), dtype=labels.dtype)
+        old_counts = collections.Counter(dict(zip(keys, counts.tolist())))
+    else:
+        old_counts = collections.Counter(merged[labels])
+
+    small = counts < min_pts
+    noise_count = int(np.count_nonzero(small))
+    if 0 < noise_count < len(counts):
+        frozen = merged.copy()
+        eligible = ~small[frozen]
+        for i in np.flatnonzero(~eligible):
+            dist = norms - np.matmul(centers, centers[i]) + norms[i]
+            # The original default argsort is not stable. Keep its ordering
+            # on equal distances, even when the nearest groups are tiny.
+            order = np.argsort(dist)
+            target = order[np.argmax(eligible[order])]
+            merged[i] = frozen[target]
+        merged = np.unique(merged, return_inverse=True)[1].reshape(-1).astype(
+            labels.dtype, copy=False
+        )
+    return merged[labels], old_counts, noise_count
+
+
+def _merge_distance(data, labels, splist, radius, min_pts, scale, sort_vals,
+                    half_nrm2, exclude_tiny):
+    starts = splist[:, 0]
+    sizes = splist[:, 1]
+    centers = data[starts]
+    scores = sort_vals[starts]
+    labels = np.asarray(labels)
+    ids, canonical = _initial_components(labels[starts])
+    components = _Components(len(starts))
+    active = sizes >= min_pts if exclude_tiny else None
+    radius = scale * radius
+    radius_sq_half = radius**2 / 2
+
+    for i in range(len(starts)):
+        if exclude_tiny and not active[i]:
+            continue
+        stop = np.searchsorted(scores, radius + scores[i], side='right')
+        eucl = half_nrm2[i:stop] - np.matmul(centers[i:stop], centers[i])
+        keep = eucl <= radius_sq_half - half_nrm2[i]
+        if exclude_tiny:
+            keep &= active[i:stop]
+        selected = ids[i:stop][keep]
+        if not selected.size:
+            raise ValueError("zero-size array to reduction operation minimum which has no identity")
+        components.join(selected)
+
+    return _finish_distance_merge(
+        components.roots()[ids], canonical, labels, sizes, centers, half_nrm2, min_pts
+    )
 
 
 def distance_merge_mtg(data, labels, splist, radius, minPts, scale, sort_vals, half_nrm2):
@@ -53,79 +156,9 @@ def distance_merge_mtg(data, labels, splist, radius, minPts, scale, sort_vals, h
     SIZE_NOISE_LABELS : int
         Number of clusters smaller than ``minPts`` before reassignment.
     """
-    
-    splist_indices = splist[:, 0]
-    gp_nr = splist[:, 1] >= minPts
-    spdata = data[splist_indices]
-    sort_vals_sp = sort_vals[splist_indices]
-
-    labels = np.asarray(labels)
-    sp_cluster_labels = labels[splist_indices]
-
-    radius = scale*radius
-    scaled_radius = 0.5*(radius)**2
-
-    for i in range(splist.shape[0]):
-        if not gp_nr[i]:    # tiny groups can not take over large ones
-            continue
-
-        xi = spdata[i, :]
-        rhs = scaled_radius - half_nrm2[i]
-        last_j = np.searchsorted(sort_vals_sp, radius + sort_vals_sp[i], side='right')
-
-        inds = (half_nrm2[i:last_j] - np.matmul(spdata[i:last_j], xi) <= rhs)
-        inds = i + np.where(inds&gp_nr[i:last_j])[0]
-
-        spl = np.unique(sp_cluster_labels[inds])
-        minlab = np.min(spl)
-        
-        for label in spl:
-            sp_cluster_labels[sp_cluster_labels==label] = minlab
-
-    # rename labels to be 1,2,3,... and determine cluster sizes
-    ul = np.unique(sp_cluster_labels)
-    nr_u = len(ul)
-    
-    cs = np.zeros(nr_u, dtype=int)
-    grp_sizes = splist[:, 1].astype(int)
-
-    for i in range(nr_u):
-        cid = sp_cluster_labels==ul[i]
-        sp_cluster_labels[cid] = i
-        cs[i] = np.sum(grp_sizes[cid])
-
-    old_cluster_count = collections.Counter(sp_cluster_labels[labels])
-    cid = np.nonzero(cs < minPts)[0]
-    SIZE_NOISE_LABELS = cid.size
-
-    if SIZE_NOISE_LABELS > 0:
-        copy_sp_cluster_label = sp_cluster_labels.copy()
-        
-        for i in cid:
-            ii = np.nonzero(copy_sp_cluster_label==i)[0] # find all tiny groups with that label
-            for iii in ii:
-                xi = spdata[iii, :]    # starting point of one tiny group
-
-                dist = half_nrm2 - np.matmul(spdata, xi) + half_nrm2[iii]
-                merge_ind = np.argsort(dist)
-                for j in merge_ind:
-                    if cs[copy_sp_cluster_label[j]] >= minPts:
-                        sp_cluster_labels[iii] = copy_sp_cluster_label[j]
-                        break
-
-        ul = np.unique(sp_cluster_labels)
-        nr_u = len(ul)
-        cs = np.zeros(nr_u, dtype=int)
-
-        for i in range(nr_u):
-            cid = sp_cluster_labels==ul[i]
-            sp_cluster_labels[cid] = i
-            cs[i] = np.sum(grp_sizes[cid])
-
-    labels = sp_cluster_labels[labels]
-
-    return labels, old_cluster_count, SIZE_NOISE_LABELS
-
+    return _merge_distance(
+        data, labels, splist, radius, minPts, scale, sort_vals, half_nrm2, True
+    )
 
 
 def distance_merge(data, labels, splist, radius, minPts, scale, sort_vals, half_nrm2):
@@ -168,76 +201,22 @@ def distance_merge(data, labels, splist, radius, minPts, scale, sort_vals, half_
     SIZE_NOISE_LABELS : int
         Number of clusters smaller than ``minPts`` before reassignment.
     """
-    
-    splist_indices = splist[:, 0]
-    
-    sort_vals_sp = sort_vals[splist_indices]
-    spdata = data[splist_indices]
-    
-    labels = np.asarray(labels)
-    sp_cluster_labels = labels[splist_indices]
-    radius = scale*radius
-    radius_2 = (radius)**2/2
-
-    for i in range(splist.shape[0]):
-        xi = spdata[i, :]
-
-        last_j = np.searchsorted(sort_vals_sp, radius + sort_vals_sp[i], side='right')
-        eucl = half_nrm2[i:last_j] - np.matmul(spdata[i:last_j,:], xi)
-        inds = np.where(eucl <= radius_2 - half_nrm2[i]) 
-
-        inds = i + inds[0]
-        spl = np.unique(sp_cluster_labels[inds])
-        minlab = np.min(spl)
-        
-        for label in spl:
-            sp_cluster_labels[sp_cluster_labels==label] = minlab
-
-    # rename labels to be 1,2,3,... and determine cluster sizes
-    ul = np.unique(sp_cluster_labels)
-    nr_u = len(ul)
-    
-    cs = np.zeros(nr_u, dtype=int)
-    grp_sizes = splist[:, 1].astype(int)
-
-    for i in range(nr_u):
-        cid = sp_cluster_labels==ul[i]
-        sp_cluster_labels[cid] = i
-        cs[i] = np.sum(grp_sizes[cid])
-
-    old_cluster_count = collections.Counter(sp_cluster_labels[labels])
-    cid = np.nonzero(cs < minPts)[0]
-    SIZE_NOISE_LABELS = cid.size
-
-    if SIZE_NOISE_LABELS > 0:
-        copy_sp_cluster_label = sp_cluster_labels.copy()
-        
-        for i in cid:
-            ii = np.nonzero(copy_sp_cluster_label==i)[0] # find all tiny groups with that label
-            for iii in ii:
-                xi = spdata[iii, :]    # starting point of one tiny group
-
-                dist = half_nrm2 - np.matmul(spdata, xi) + half_nrm2[iii]
-                merge_ind = np.argsort(dist)
-                for j in merge_ind:
-                    if cs[copy_sp_cluster_label[j]] >= minPts:
-                        sp_cluster_labels[iii] = copy_sp_cluster_label[j]
-                        break
-
-        ul = np.unique(sp_cluster_labels)
-        nr_u = len(ul)
-        cs = np.zeros(nr_u, dtype=int)
-
-        for i in range(nr_u):
-            cid = sp_cluster_labels==ul[i]
-            sp_cluster_labels[cid] = i
-            cs[i] = np.sum(grp_sizes[cid])
-
-    labels = sp_cluster_labels[labels]
-
-    return labels, old_cluster_count, SIZE_NOISE_LABELS
+    return _merge_distance(
+        data, labels, splist, radius, minPts, scale, sort_vals, half_nrm2, False
+    )
 
 
+def _neighborhood_cache(distance, data, centers, half_nrm2, radius_sq):
+    """Reuse masks within one density merge, allowing up to 8 MiB of masks."""
+    max_masks = min(1024, (8 * 1024**2) // max(1, len(data)))
+    squared_norms = 2 * half_nrm2
+
+    @lru_cache(maxsize=max_masks)
+    def neighbors(i):
+        mask = distance(squared_norms, data, centers[i]) <= radius_sq
+        return mask, np.count_nonzero(mask)
+
+    return neighbors
 
 
 def density_merge(data, splist, radius, sort_vals, half_nrm2):
@@ -280,7 +259,7 @@ def density_merge(data, splist, radius, sort_vals, half_nrm2):
     volume = np.pi**(data.shape[1]/2) * radius**data.shape[1] / gamma(data.shape[1]/2+1)
 
     radius_2 = (2*radius)**2
-    radius_22 = radius**2
+    neighbors = _neighborhood_cache(euclid, data, spdata, half_nrm2, radius**2)
 
     for i in range(splist.shape[0]):
         sp1 = spdata[i]
@@ -301,14 +280,14 @@ def density_merge(data, splist, radius, sort_vals, half_nrm2):
         if not np.any(index_overlap):
             continue
 
-        c1 = euclid(2*half_nrm2, data, sp1) <= radius_22
-        den1 = np.count_nonzero(c1) / volume
+        c1, count = neighbors(i)
+        den1 = count / volume
         
         for j in select_stps:
             sp2 = spdata[j]
 
-            c2 = euclid(2*half_nrm2, data, sp2) <= radius_22
-            den2 = np.count_nonzero(c2) / volume
+            c2, count = neighbors(j)
+            den2 = count / volume
 
             if check_if_overlap(sp1, sp2, radius=radius): 
                 internum = np.count_nonzero(c1 & c2)

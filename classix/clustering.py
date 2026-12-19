@@ -8,6 +8,7 @@
 
 
 import warnings
+from functools import cached_property
 
 import os
 import numbers
@@ -342,6 +343,13 @@ default='vdu_signals'
                     
                 
                 
+def _inverse_permutation(ind):
+    """Invert the permutation produced by aggregation in one pass."""
+    inverse = np.zeros(len(ind), dtype=np.intp)
+    inverse[ind] = np.arange(len(ind), dtype=np.intp)
+    return inverse
+
+
 class NotFittedError(ValueError, AttributeError):
     """Exception raised when a CLASSIX estimator is used before fitting."""
         
@@ -663,14 +671,9 @@ class CLASSIX:
         self.t2_aggregate = time() - self.t2_aggregate
 
         self.t3_merge = time()
-        if self.group_merging is None:
-            self.inverse_ind = np.argsort(self.ind)
-            self.labels_ = np.asarray(self.groups_)[self.inverse_ind]
-        
-        elif self.group_merging.lower()=='none':
-            self.inverse_ind = np.argsort(self.ind)
-            self.labels_ = np.asarray(self.groups_)[self.inverse_ind]
-        
+        if self.group_merging is None or self.group_merging.lower() == 'none':
+            self.inverse_ind = _inverse_permutation(self.ind)
+            self.labels_ = self._fit_agg_labels_[self.inverse_ind]
         else:
             if self.metric == 'euclidean':
                 self.labels_ = self.merging(
@@ -710,8 +713,8 @@ class CLASSIX:
                 group2cluster = merge_result['group_cluster_labels']
                 labels_sorted = group2cluster[self.groups_]
 
-                self.labels_ = labels_sorted[np.argsort(self.ind)]
-                self.inverse_ind = np.argsort(self.ind)
+                self.inverse_ind = _inverse_permutation(self.ind)
+                self.labels_ = labels_sorted[self.inverse_ind]
                 self.Adj = merge_result['Adj']
                 
                 if self.__verbose:
@@ -742,8 +745,8 @@ class CLASSIX:
                 group2cluster = merge_result['group_cluster_labels']
                 labels_sorted = group2cluster[self.groups_]
 
-                self.labels_ = labels_sorted[np.argsort(self.ind)]
-                self.inverse_ind = np.argsort(self.ind)
+                self.inverse_ind = _inverse_permutation(self.ind)
+                self.labels_ = labels_sorted[self.inverse_ind]
                 self.Adj = merge_result['Adj']
                 if self.__verbose:
                     print(f"Tanimoto merging completed: {len(np.unique(self.labels_))} clusters")
@@ -805,9 +808,8 @@ class CLASSIX:
         # Lazy build label_change mapping (group id -> cluster label)
         if not hasattr(self, 'label_change'):
             if not hasattr(self, 'inverse_ind'):
-                self.inverse_ind = np.argsort(self.ind)
-            groups = np.asarray(self.groups_)
-            self.label_change = dict(zip(groups[self.inverse_ind], self.labels_))
+                self.inverse_ind = _inverse_permutation(self.ind)
+            self.label_change = dict(zip(self._fit_agg_labels_[self.inverse_ind], self.labels_))
         
         data = np.asarray(data)
         if data.ndim == 1:
@@ -816,14 +818,13 @@ class CLASSIX:
             data = data.astype('float64')
         
         n_new = data.shape[0]
-        labels = np.zeros(n_new, dtype=int)
         
         # Preprocess new data according to the fitted metric
         if self.metric == 'euclidean':
             processed_data = self.preprocessing(data)
             # Euclidean splist_ is 2D, use first column
             group_centers = self.sp_data_pts  # precomputed during fit
-            dists = distance.cdist(group_centers, processed_data, metric='euclidean')
+            distance_metric = "euclidean"
         
         elif self.metric == 'manhattan':
             # Manhattan preprocessing
@@ -835,7 +836,7 @@ class CLASSIX:
             
             # splist_ is 1D for manhattan
             group_centers = self.sp_data_pts
-            dists = distance.cdist(group_centers, processed_data, metric='cityblock')
+            distance_metric = "cityblock"
         
         elif self.metric == 'tanimoto':
             # No preprocessing for tanimoto
@@ -851,14 +852,32 @@ class CLASSIX:
             denom = sum_groups + sum_new - ips_groups
             tanimoto_sim = ips_groups / np.where(denom == 0, 1e-12, denom)  # Avoid division by zero
             dists = 1 - tanimoto_sim
+            nearest_group_idx = np.argmin(dists, axis=0)
         
         else:
             raise ValueError(f"Unsupported metric: {self.metric}")
         
-        # Find nearest group center
-        nearest_group_idx = np.argmin(dists, axis=0)
-        
+        if self.metric != 'tanimoto':
+            # Preprocess the whole batch first (especially for Manhattan).
+            # Group order is unchanged, including the first match on ties.
+            nearest_group_idx = np.empty(n_new, dtype=np.intp)
+            rows = max(1, (8 * 1024**2) // (8 * max(1, len(group_centers))))
+            for start in range(0, n_new, rows):
+                block = processed_data[start:start + rows]
+                dists = distance.cdist(block, group_centers, metric=distance_metric)
+                nearest_group_idx[start:start + rows] = np.argmin(dists, axis=1)
+                del dists
+
+        if n_new >= len(self.splist_):
+            starts = self.splist_[:, 0] if self.splist_.ndim == 2 else self.splist_
+            by_group = np.fromiter(
+                (self.label_change.get(self.groups_[p], -1) for p in starts),
+                dtype=int, count=len(starts),
+            )
+            return by_group[nearest_group_idx]
+
         # Map nearest group index to its aggregation group label, then to cluster label
+        labels = np.empty(n_new, dtype=int)
         for i in range(n_new):
             group_idx = nearest_group_idx[i]
             
@@ -917,30 +936,18 @@ class CLASSIX:
         if method == 'density':
 
             agg_labels = np.asarray(agg_labels)
-            labels = agg_labels.copy()
             
             self.merge_groups, self.connected_pairs_ = self._density_merge(data, np.int64(splist), 
                                                                              radius, sort_vals=sort_vals, 
                                                                              half_nrm2=self.__half_nrm2)
-            maxid = max(labels) + 1
-            
-            # after this step, the connected pairs (groups) will be transformed into merged clusters, 
-            for sublabels in self.merge_groups: # some of aggregated groups might be independent which are not included in self.merge_groups
-                # not labels[sublabels] = maxid !!!
-                for j in sublabels:
-                    labels[labels == j] = maxid
-                maxid = maxid + 1
-            
-            # but the existent clusters may have some very independent clusters which are possibly be "noise" clusters.
-            # so the next step is extracting the clusters with very rare number of objects as potential "noises".
-            # we calculate the percentiles of the number of clusters objects. For example, given the dataset size of 100,
-            # there are 4 clusters, the associated number of objects inside clusters are respectively of 5, 20, 25, 50. 
-            # The 10th percentlie (we set percent=10, noise_mergeScale=0.1) of (5, 20, 25, 50) is 14, 
-            # and we calculate threshold = 100 * noise_mergeScale =  10. Obviously, the first cluster with number of objects 5
-            # satisfies both condition 5 < 14 and 5 < 10, so we classify the objects inside first cluster as outlier.
-            # And then we allocate the objects inside the outlier cluster into other closest cluster.
-            # This method is quite effective at solving the noise arise from small tolerance (radius).
-            
+            # Assign components in their original order, then expand once.
+            maxid = np.max(agg_labels) + 1
+            mapping = np.arange(maxid, dtype=agg_labels.dtype)
+            for sublabels in self.merge_groups:
+                mapping[sublabels] = maxid
+                maxid += 1
+            labels = mapping[agg_labels]
+
             self.old_cluster_count = collections.Counter(labels)
             
             self.t4_minPts = time()
@@ -995,7 +1002,7 @@ class CLASSIX:
                                                                 )
             
             
-        self.inverse_ind = np.argsort(ind)
+        self.inverse_ind = _inverse_permutation(ind)
         labels = labels[self.inverse_ind]
         
         if self.__verbose == 1:
@@ -1033,31 +1040,45 @@ class CLASSIX:
     def _renumber_labels(labels):
         """Renumber non-negative labels to consecutive integers."""
         labels = np.asarray(labels).copy()
-        unique_labels = [label for label in np.unique(labels) if label >= 0]
-        label_map = {old: new for new, old in enumerate(unique_labels)}
-        for old, new in label_map.items():
-            labels[labels == old] = new
+        nonnegative = labels >= 0
+        _, inverse = np.unique(labels[nonnegative], return_inverse=True)
+        labels[nonnegative] = inverse
         return labels
 
 
-    def _distance_to_group_centers(self, group_id):
-        """Compute distances from one group center to all group centers."""
-        xi = self.sp_data_pts[group_id]
-        if self.metric == 'euclidean':
-            return np.linalg.norm(self.sp_data_pts - xi, axis=1, ord=2)
-        if self.metric == 'manhattan':
-            return np.sum(np.abs(self.sp_data_pts - xi), axis=1)
+    def _distance_to_group_centers(self, group_id, start=0, row_sums=None):
+        """Compute distances to centers from start onward, in group order."""
+        centers = self.sp_data_pts
+        xi = centers[group_id]
         if self.metric == 'tanimoto':
-            ips = np.matmul(self.sp_data_pts, xi)
-            denom = np.sum(self.sp_data_pts, axis=1) + np.sum(xi) - ips
-            return 1 - ips / np.where(denom == 0, 1e-15, denom)
-        raise ValueError(f"Unsupported metric: {self.metric}")
+            # Keep the original full matmul and its reduction order.
+            if row_sums is None:
+                row_sums = np.sum(centers, axis=1)
+            ips = np.matmul(centers, xi)
+            denom = row_sums + np.sum(xi) - ips
+            return (1 - ips / np.where(denom == 0, 1e-15, denom))[start:]
+
+        if self.metric not in ('euclidean', 'manhattan'):
+            raise ValueError(f"Unsupported metric: {self.metric}")
+
+        # Keep each temporary difference matrix near or below 512 KiB.
+        rows = max(1, 65536 // max(1, centers.shape[1]))
+        subset = centers[start:]
+        result = np.empty(len(subset), dtype=centers.dtype)
+        for offset in range(0, len(subset), rows):
+            diff = subset[offset:offset + rows] - xi
+            if self.metric == 'euclidean':
+                result[offset:offset + rows] = np.linalg.norm(diff, axis=1, ord=2)
+            else:
+                result[offset:offset + rows] = np.sum(np.abs(diff), axis=1)
+        return result
 
 
-    def _compute_distance_base_labels(self, minPts=None):
+    def _compute_distance_base_labels(self, minPts=None, merge_radius=None):
         """Compute group labels after distance merging and before minPts."""
         n_groups = self.splist_.shape[0]
-        labels = np.arange(n_groups)
+        from .merge_ed import _Components
+        components = _Components(n_groups)
         group_sizes = self._group_sizes_for_minpts()
         active = np.ones(n_groups, dtype=bool)
         if not self.__mergeTinyGroups and minPts is not None:
@@ -1067,14 +1088,15 @@ class CLASSIX:
         if self.metric in ('manhattan', 'tanimoto'):
             adjacency = np.zeros((n_groups, n_groups), dtype=np.int8)
 
-        merge_radius = self.mergeScale_ * self.radius
+        if merge_radius is None:
+            merge_radius = self.mergeScale_ * self.radius
+        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric == 'tanimoto' else None
         for i in range(n_groups):
             if not active[i]:
                 continue
 
-            dists = self._distance_to_group_centers(i)
-            inds = np.where(dists <= merge_radius)[0]
-            inds = inds[inds >= i]
+            dists = self._distance_to_group_centers(i, start=i, row_sums=row_sums)
+            inds = i + np.flatnonzero(dists <= merge_radius)
             if not self.__mergeTinyGroups:
                 inds = inds[active[inds]]
             if inds.size == 0:
@@ -1084,12 +1106,9 @@ class CLASSIX:
                 adjacency[i, inds] = 1
                 adjacency[inds, i] = 1
 
-            connected_labels = np.unique(labels[inds])
-            min_label = np.min(connected_labels)
-            for label in connected_labels:
-                labels[labels == label] = min_label
+            components.join(inds)
 
-        return self._renumber_labels(labels), adjacency
+        return self._renumber_labels(components.roots()), adjacency
 
 
     def _compute_density_base_labels(self):
@@ -1099,26 +1118,41 @@ class CLASSIX:
         next_label = n_groups
         for component in getattr(self, 'merge_groups', []):
             component = np.asarray(component, dtype=int)
-            for group_id in component:
-                labels[labels == group_id] = next_label
+            labels[component] = next_label
             next_label += 1
         return labels
 
 
     def _update_minpts_base_state(self):
-        """Cache the group labels that are independent of minPts changes."""
+        """Reset fitted merge state, deferring distance work until first access."""
         if self.group_merging is None or str(self.group_merging).lower() == 'none':
             self._base_group_labels_ = np.arange(self.splist_.shape[0])
             self._base_group_adjacency_ = None
         elif self.group_merging == 'density':
             self._base_group_labels_ = self._compute_density_base_labels()
             self._base_group_adjacency_ = None
-        elif self.__mergeTinyGroups:
-            self._base_group_labels_, self._base_group_adjacency_ = self._compute_distance_base_labels()
         else:
-            self._base_group_labels_, self._base_group_adjacency_ = self._compute_distance_base_labels(
-                minPts=self.minPts
+            self.__dict__.pop('_base_group_labels_', None)
+            self.__dict__.pop('_base_group_adjacency_', None)
+            self._base_distance_args = (
+                None if self.__mergeTinyGroups else self.minPts,
+                self.mergeScale_ * self.radius,
             )
+
+    @cached_property
+    def _base_group_labels_(self):
+        """Materialize both arrays together, whichever one is requested first."""
+        labels, self._base_group_adjacency_ = self._compute_distance_base_labels(
+            *self._base_distance_args
+        )
+        return labels
+
+    @cached_property
+    def _base_group_adjacency_(self):
+        self._base_group_labels_, adjacency = self._compute_distance_base_labels(
+            *self._base_distance_args
+        )
+        return adjacency
 
 
     def _apply_minpts_to_groups(self, base_group_labels, minPts, base_adjacency=None, allow_noise=False,
@@ -1158,7 +1192,7 @@ class CLASSIX:
 
         small_group_mask = np.isin(base_group_labels, small_clusters)
         self.group_outliers_ = np.nonzero(small_group_mask)[0]
-        self.clean_index_ = ~np.isin(self.groups_, self.group_outliers_)
+        self.clean_index_ = ~small_group_mask[self._fit_agg_labels_]
 
         if allow_noise:
             final_group_labels[small_group_mask] = -1
@@ -1166,21 +1200,19 @@ class CLASSIX:
                 final_group_labels = self._renumber_labels(final_group_labels)
             return final_group_labels, old_cluster_count, size_noise_labels, adjacency
 
-        valid_clusters = {
-            label for label, size in old_cluster_count.items()
-            if size >= minPts
-        }
-        frozen_group_labels = base_group_labels.copy()
+        # Index candidates in ascending order to preserve stable tie breaking.
+        valid = np.flatnonzero(~small_group_mask)
+        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric == 'tanimoto' else None
         for group_id in self.group_outliers_:
-            dists = self._distance_to_group_centers(group_id)
-            for nearest_group_id in np.argsort(dists, kind='stable'):
-                target_cluster = frozen_group_labels[nearest_group_id]
-                if target_cluster in valid_clusters:
-                    final_group_labels[group_id] = target_cluster
-                    if adjacency is not None:
-                        adjacency[group_id, nearest_group_id] = 2
-                        adjacency[nearest_group_id, group_id] = 2
-                    break
+            dists = self._distance_to_group_centers(group_id, row_sums=row_sums)[valid]
+            best = np.argmin(dists)
+            if np.isnan(dists[best]):
+                best = np.argsort(dists, kind='stable')[0]
+            nearest_group_id = valid[best]
+            final_group_labels[group_id] = base_group_labels[nearest_group_id]
+            if adjacency is not None:
+                adjacency[group_id, nearest_group_id] = 2
+                adjacency[nearest_group_id, group_id] = 2
 
         if renumber:
             final_group_labels = self._renumber_labels(final_group_labels)
@@ -1189,7 +1221,7 @@ class CLASSIX:
 
     def _labels_from_group_labels(self, group_labels):
         """Map group labels to sample labels in the original input order."""
-        labels_sorted = np.asarray(group_labels)[np.asarray(self.groups_, dtype=int)]
+        labels_sorted = np.asarray(group_labels)[self._fit_agg_labels_]
         return labels_sorted[self.inverse_ind]
 
 
@@ -1206,7 +1238,8 @@ class CLASSIX:
         This method supports fast hyperparameter tuning after :meth:`fit`.
         CLASSIX users can fit once with a chosen ``radius`` and then adjust
         ``minPts`` to dissolve and reassign small clusters. When
-        ``mergeTinyGroups=True``, only the minPts phase is recomputed. When
+        ``mergeTinyGroups=True``, the first change builds the distance cache.
+        Subsequent changes reuse it and only recompute the minPts phase. When
         ``mergeTinyGroups=False``, distance-based group merging is recomputed
         because tiny groups are excluded from merge edges according to the new
         ``minPts`` value.
@@ -1232,10 +1265,11 @@ class CLASSIX:
 
         self.minPts = minPts
         self.t4_minPts = time()
-        self.inverse_ind = np.argsort(self.ind)
+        if not hasattr(self, "inverse_ind"):
+            self.inverse_ind = _inverse_permutation(self.ind)
 
         if self.group_merging is None or str(self.group_merging).lower() == 'none':
-            self.labels_ = np.asarray(self.groups_)[self.inverse_ind]
+            self.labels_ = self._fit_agg_labels_[self.inverse_ind]
             self.t4_minPts = time() - self.t4_minPts
             self._invalidate_label_dependent_cache()
             return self
@@ -1249,12 +1283,8 @@ class CLASSIX:
             renumber = False
         else:
             if self.__mergeTinyGroups:
-                base_group_labels = getattr(self, '_base_group_labels_', None)
-                base_adjacency = getattr(self, '_base_group_adjacency_', None)
-                if base_group_labels is None:
-                    base_group_labels, base_adjacency = self._compute_distance_base_labels()
-                    self._base_group_labels_ = base_group_labels
-                    self._base_group_adjacency_ = base_adjacency
+                base_group_labels = self._base_group_labels_
+                base_adjacency = self._base_group_adjacency_
             else:
                 base_group_labels, base_adjacency = self._compute_distance_base_labels(
                     minPts=self.minPts
@@ -2336,15 +2366,15 @@ class CLASSIX:
         
         if not include_dist and hasattr(self, 'connected_pairs_'): # precomputed distance
             num_nodes = self.splist_.shape[0]
-            distm = np.full((num_nodes, num_nodes), 0, dtype=int)
-            for i in range(num_nodes):
-                distm[i, i] = 0
-                
-            pairs = np.asarray(self.connected_pairs_, dtype=int)
-            for pair in pairs:
-                distm[pair[0], pair[1]] = distm[pair[1], pair[0]] = 1
-                
-            csr_dist_m = csr_matrix(distm)
+            pairs = np.asarray(self.connected_pairs_, dtype=int).reshape(-1, 2)
+            rows = np.concatenate((pairs[:, 0], pairs[:, 1]))
+            cols = np.concatenate((pairs[:, 1], pairs[:, 0]))
+            csr_dist_m = csr_matrix(
+                (np.ones(rows.size, dtype=int), (rows, cols)), shape=(num_nodes, num_nodes)
+            )
+            # Match dense assignment for duplicate edges and sorted tie order.
+            csr_dist_m.data.fill(1)
+            csr_dist_m.sort_indices()
             connected_paths = find_shortest_dist_path(agg_label1, csr_dist_m, agg_label2, unweighted=include_dist)
             connected_paths.reverse()
                 

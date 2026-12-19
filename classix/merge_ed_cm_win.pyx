@@ -15,12 +15,13 @@
 
 
 cimport cython
-import collections
 import numpy as np
 cimport numpy as np
 from scipy.special import betainc, gamma
 ctypedef np.uint8_t uint8
 np.import_array()
+
+include "_merge_ed.pxi"
 
 
 @cython.boundscheck(False)
@@ -72,8 +73,8 @@ cpdef distance_merge_mtg(double[:, :] data, list labels,
     labels : numpy.ndarray
         The merging labels.
     
-    old_cluster_count : int
-        The number of clusters without outliers elimination.
+    old_cluster_count : collections.Counter
+        Cluster sizes before small-cluster reassignment.
     
     SIZE_NOISE_LABELS : int
         The number of clusters marked as outliers.
@@ -83,92 +84,10 @@ cpdef distance_merge_mtg(double[:, :] data, list labels,
     [1] X. Chen and S. Güttel. Fast and explainable sorting based clustering, 2024.
 
     """
-
-    cdef long long[:] splist_indices = splist.base[:, 0]
-    cdef np.ndarray[np.npy_bool, ndim=1, cast=True] gp_nr = splist.base[:, 1] >= minPts
-    cdef np.ndarray[np.int32_t, ndim=1] arr_labels = np.int32(np.array(labels))
-    cdef double[:, :] spdata = data.base[splist_indices]
-    cdef np.ndarray[np.int32_t, ndim=1] sp_cluster_labels = arr_labels[splist_indices]   
-    cdef double[:] sort_vals_sp = sort_vals.base[splist_indices]
-    cdef np.ndarray[np.float64_t, ndim=1] eucl
-    cdef np.ndarray[np.int32_t, ndim=1] copy_sp_cluster_labels
-    
-    cdef long long[:] inds, ii
-    cdef long[:] spl
-    cdef Py_ssize_t fdim =  splist.shape[0]
-    cdef Py_ssize_t i, iii, j, ell, last_j
-    cdef double[:] xi
-    cdef long long[:] merge_ind
-    cdef int minlab
-    cdef np.ndarray[np.float64_t, ndim=1] dist
-    
-    radius = scale*radius
-    cdef double scaled_radius = (radius)**2/2
-
-    for i in range(fdim):
-        if not gp_nr[i]:    # tiny groups can not take over large ones
-            continue
-
-        xi = spdata[i, :]
-
-        last_j = np.searchsorted(sort_vals_sp, radius + sort_vals_sp[i], side='right')
-        eucl = half_nrm2.base[i:last_j] - np.matmul(spdata.base[i:last_j,:], xi)
-        inds = i + np.where((eucl <= scaled_radius - half_nrm2[i]) & gp_nr[i:last_j])[0]
-
-        spl = np.unique(sp_cluster_labels[inds])
-        minlab = np.min(spl)
-
-        for ell in spl:
-            sp_cluster_labels[sp_cluster_labels==ell] = minlab
-
-
-    cdef long[:] ul = np.unique(sp_cluster_labels)
-    cdef Py_ssize_t nr_u = len(ul)
-
-    cdef long long[:] cs = np.zeros(nr_u, dtype=int)
-    
-    cdef np.ndarray[np.npy_bool, ndim=1, cast=True] cid
-    cdef np.ndarray[np.int64_t, ndim=1] grp_sizes = splist.base[:, 1]
-
-    for i in range(nr_u):
-        cid = sp_cluster_labels==ul[i]
-        sp_cluster_labels[cid] = i
-        cs[i] = np.sum(grp_sizes[cid])
-
-    old_cluster_count = collections.Counter(sp_cluster_labels[arr_labels])
-    cdef long long[:] ncid = np.nonzero(cs.base < minPts)[0]
-
-    cdef Py_ssize_t SIZE_NOISE_LABELS = ncid.size
-
-    if SIZE_NOISE_LABELS > 0:
-        copy_sp_cluster_labels = sp_cluster_labels.copy()
-
-        for i in ncid:
-            ii = np.nonzero(copy_sp_cluster_labels==i)[0]
-            
-            for iii in ii:
-                xi = spdata[iii, :]    # starting point of one tiny group
-                
-                dist = half_nrm2 - np.matmul(spdata, xi) + half_nrm2[iii]
-                merge_ind = np.argsort(dist)
-                for j in merge_ind:
-                    if cs[copy_sp_cluster_labels[j]] >= minPts:
-                        sp_cluster_labels[iii] = copy_sp_cluster_labels[j]
-                        break
-
-        ul = np.unique(sp_cluster_labels)
-        nr_u = len(ul)
-        
-
-        for i in range(nr_u):
-            cid = sp_cluster_labels==ul[i]
-            sp_cluster_labels[cid] = i
-            cs[i] = np.sum(grp_sizes[cid])
-
-    arr_labels = sp_cluster_labels[arr_labels]
-
-    return arr_labels, old_cluster_count, SIZE_NOISE_LABELS
-
+    return _merge_distance(
+        data, np.asarray(labels, dtype=np.int32), np.asarray(splist),
+        radius, minPts, scale, sort_vals, half_nrm2, True,
+    )
 
 
 cpdef distance_merge(double[:, :] data, list labels,
@@ -215,8 +134,8 @@ cpdef distance_merge(double[:, :] data, list labels,
     labels : numpy.ndarray
         The merging labels.
     
-    old_cluster_count : int
-        The number of clusters without outliers elimination.
+    old_cluster_count : collections.Counter
+        Cluster sizes before small-cluster reassignment.
     
     SIZE_NOISE_LABELS : int
         The number of clusters marked as outliers.
@@ -226,89 +145,10 @@ cpdef distance_merge(double[:, :] data, list labels,
     [1] X. Chen and S. Güttel. Fast and explainable sorted based clustering, 2022
 
     """
-
-    cdef long long[:] splist_indices = splist.base[:, 0]
-    cdef np.ndarray[np.int32_t, ndim=1] arr_labels = np.int32(np.array(labels))
-    cdef double[:, :] spdata = data.base[splist_indices]
-    cdef np.ndarray[np.int32_t, ndim=1] sp_cluster_labels = arr_labels[splist_indices]   
-    cdef double[:] sort_vals_sp = sort_vals.base[splist_indices]
-    cdef np.ndarray[np.float64_t, ndim=1] eucl
-    cdef np.ndarray[np.int32_t, ndim=1] copy_sp_cluster_labels
-    
-    cdef long long[:] inds, ii
-    cdef long[:] spl
-    cdef Py_ssize_t fdim =  splist.base.shape[0]
-    cdef Py_ssize_t i, iii, j, ell, last_j
-    cdef double[:] xi
-    cdef long long[:] merge_ind
-    cdef int minlab
-    cdef np.ndarray[np.float64_t, ndim=1] dist
-    
-    radius = scale*radius
-    cdef double radius_2 = (radius)**2/2
-
-    for i in range(fdim):
-        xi = spdata[i, :]
-
-        last_j = np.searchsorted(sort_vals_sp, radius + sort_vals_sp[i], side='right')
-        eucl = half_nrm2.base[i:last_j] - np.matmul(spdata.base[i:last_j,:], xi)
-        inds = i + np.where(eucl <= radius_2 - half_nrm2[i])[0]
-
-        spl = np.unique(sp_cluster_labels[inds])
-        minlab = np.min(spl)
-
-        for ell in spl:
-            sp_cluster_labels[sp_cluster_labels==ell] = minlab
-
-
-    cdef long[:] ul = np.unique(sp_cluster_labels)
-    cdef Py_ssize_t nr_u = len(ul)
-
-    cdef long long[:] cs = np.zeros(nr_u, dtype=int)
-    
-    cdef np.ndarray[np.npy_bool, ndim=1, cast=True] cid
-    cdef np.ndarray[np.int64_t, ndim=1] grp_sizes = splist.base[:, 1]
-
-    for i in range(nr_u):
-        cid = sp_cluster_labels==ul[i]
-        sp_cluster_labels[cid] = i
-        cs[i] = np.sum(grp_sizes[cid])
-
-    old_cluster_count = collections.Counter(sp_cluster_labels[arr_labels])
-    cdef long long[:] ncid = np.nonzero(cs.base < minPts)[0]
-
-    cdef Py_ssize_t SIZE_NOISE_LABELS = ncid.size
-
-    if SIZE_NOISE_LABELS > 0:
-        copy_sp_cluster_labels = sp_cluster_labels.copy()
-
-        for i in ncid:
-            ii = np.nonzero(copy_sp_cluster_labels==i)[0]
-            
-            for iii in ii:
-                xi = spdata[iii, :]    # starting point of one tiny group
-                
-                dist = half_nrm2 - np.matmul(spdata, xi) + half_nrm2[iii]
-                merge_ind = np.argsort(dist)
-                for j in merge_ind:
-                    if cs[copy_sp_cluster_labels[j]] >= minPts:
-                        sp_cluster_labels[iii] = copy_sp_cluster_labels[j]
-                        break
-
-        ul = np.unique(sp_cluster_labels)
-        nr_u = len(ul)
-        
-
-        for i in range(nr_u):
-            cid = sp_cluster_labels==ul[i]
-            sp_cluster_labels[cid] = i
-            cs[i] = np.sum(grp_sizes[cid])
-
-    arr_labels = sp_cluster_labels[arr_labels]
-
-    return arr_labels, old_cluster_count, SIZE_NOISE_LABELS
-
-
+    return _merge_distance(
+        data, np.asarray(labels, dtype=np.int32), np.asarray(splist),
+        radius, minPts, scale, sort_vals, half_nrm2, False,
+    )
 
 
 # Disjoint set union
@@ -373,8 +213,8 @@ cpdef density_merge(double[:, :] data, long long[:, :] splist, double radius, do
     
     volume = np.pi**(ndim/2) * radius** ndim / gamma( ndim/2+1 ) + np.finfo(float).eps
     radius_2 = (2*radius)**2 / 2
-    radius_22 = radius**2
-    
+    neighbors = _neighborhood_cache(euclid, data.base, spdata.base, half_nrm2.base, radius**2)
+
     for i in range(len_sp):
         sp1 = spdata[i]
 
@@ -388,14 +228,14 @@ cpdef density_merge(double[:, :] data, long long[:, :] splist, double radius, do
         if not np.any(index_overlap):
             continue
 
-        c1 = euclid(2*half_nrm2.base, data, sp1) <= radius_22
-        den1 = np.count_nonzero(c1) / volume
+        c1, count = neighbors(i)
+        den1 = count / volume
 
         for j in select_stps:
             sp2 = spdata[j]
 
-            c2 = euclid(2*half_nrm2.base, data, sp2) <= radius_22
-            den2 = np.count_nonzero(c2) / volume
+            c2, count = neighbors(j)
+            den2 = count / volume
             
             if check_if_overlap(sp1, sp2, radius=radius): 
                 internum = np.count_nonzero(c1 & c2)

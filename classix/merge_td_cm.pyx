@@ -145,44 +145,35 @@ def merge_tanimoto(
                         for cl in connected_labels:
                             label_sp[label_sp == cl] = minlab
 
-    cdef cnp.ndarray[cnp.int64_t, ndim=1] unique_labels = np.unique(label_sp)
-    cdef dict cluster_sizes = {}
-    cdef long lbl
-    for lbl in unique_labels:
-        cluster_sizes[lbl] = np.sum(group_sizes[label_sp == lbl])
-
-    small_clusters = [lbl for lbl in unique_labels if cluster_sizes[lbl] < minPts]
-
-    cdef cnp.ndarray[cnp.int64_t, ndim=1] label_sp_fixed
-    cdef cnp.ndarray[cnp.int64_t, ndim=1] group_ids
-    cdef cnp.ndarray[cnp.int64_t, ndim=1] sorted_indices
-    cdef long cluster_id, gid, target_gid, target_cluster
-
-    if small_clusters:
+    cdef Py_ssize_t gid, target_gid
+    # Accumulate once in sorted label order, keeping integer sample counts.
+    unique_labels, inverse = np.unique(label_sp, return_inverse=True)
+    counts = np.zeros(len(unique_labels), dtype=np.int64)
+    np.add.at(counts, inverse.reshape(-1), group_sizes)
+    small = counts < minPts
+    small_groups = small[inverse.reshape(-1)]
+    if np.any(small) and not np.all(small):
         label_sp_fixed = label_sp.copy()
+        for gid in np.flatnonzero(small_groups):
+            # Full inner products with all groups
+            spsubmatxvec(
+                spdatas_data, spdatas_indptr, spdatas_indices,
+                0, n_groups, spdata[gid], ips
+            )
 
-        for cluster_id in small_clusters:
-            group_ids = np.nonzero(label_sp_fixed == cluster_id)[0]
-            for gid in group_ids:
-                # Full inner products with all groups
-                spsubmatxvec(
-                    spdatas_data, spdatas_indptr, spdatas_indices,
-                    0, n_groups, spdata[gid], ips
-                )
+            denom[:] = sort_vals_sp[gid] + sort_vals_sp - ips
+            denom[denom == 0.0] = 1e-15
+            tanimoto_dist[:] = 1.0 - ips / denom
 
-                denom[:] = sort_vals_sp[gid] + sort_vals_sp - ips
-                denom[denom == 0.0] = 1e-15
-                tanimoto_dist[:] = 1.0 - ips / denom
+            sorted_indices = np.argsort(tanimoto_dist)
 
-                sorted_indices = np.argsort(tanimoto_dist)
-
-                for target_gid in sorted_indices:
-                    target_cluster = label_sp_fixed[target_gid]
-                    if cluster_sizes[target_cluster] >= minPts:
-                        label_sp[gid] = target_cluster
-                        Adj[gid, target_gid] = 2
-                        Adj[target_gid, gid] = 2
-                        break
+            for target_gid in sorted_indices:
+                target_cluster = label_sp_fixed[target_gid]
+                if not small_groups[target_gid]:
+                    label_sp[gid] = target_cluster
+                    Adj[gid, target_gid] = 2
+                    Adj[target_gid, gid] = 2
+                    break
 
     cdef cnp.ndarray[cnp.int64_t, ndim=1] final_ul = np.unique(label_sp)
     cdef cnp.ndarray[cnp.int64_t, ndim=1] group_cluster_labels = np.searchsorted(final_ul, label_sp)
