@@ -1599,7 +1599,7 @@ class CLASSIX:
                     if index1 in self._index_data:
                         index1_id = np.where(self._index_data == index1)[0][0]
                         if len(set(self._index_data)) != len(self._index_data):
-                            warnings.warn("The data index contains duplicates.") # SG: Can this even happen with dataframes?
+                            warnings.warn("The data index contains duplicates.")
                             object1 = self.x_pca[index1_id]
                             agg_label1 = groups_[index1_id]
                         else:
@@ -1773,7 +1773,7 @@ class CLASSIX:
                         if index2 in self._index_data:
                             index2_id = np.where(self._index_data == index2)[0][0]
                             if len(set(self._index_data)) != len(self._index_data):
-                                warnings.warn("The data index contains duplicates.") # sg: can this even happen with dataframes?
+                                warnings.warn("The data index contains duplicates.")
                                 object2 = self.x_pca[index2_id]
                                 agg_label2 = groups_[index2_id]
                             else:

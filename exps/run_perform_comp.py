@@ -48,9 +48,9 @@ def benchmark_algorithm_tdim(dataset_dimensions, cluster_function, function_args
             # print("labels num:", len(np.unique(preds))) 
             ar = metrics.adjusted_rand_score(labels, preds)
             ami = metrics.adjusted_mutual_info_score(labels, preds)
-            # If we are taking more than max_time then abort -- we don't
-            # want to spend excessive time on slow algorithms
-            if time_taken > max_time: # Luckily, it won't happens in our experiment.
+            # Record the current result before stopping the benchmark
+            # when a run exceeds the time limit.
+            if time_taken > max_time:
                 result_time[index, s] = time_taken
                 result_ar[index, s] = ar
                 result_ami[index, s] = ami
@@ -99,9 +99,9 @@ def benchmark_algorithm_tsize(dataset_sizes, cluster_function, function_args, fu
             # print("labels num:", len(np.unique(preds))) 
             ar = metrics.adjusted_rand_score(labels, preds)
             ami = metrics.adjusted_mutual_info_score(labels, preds)
-            # If we are taking more than max_time then abort -- we don't
-            # want to spend excessive time on slow algorithms
-            if time_taken > max_time: # Luckily, it won't happens in our experiment.
+            # Record the current result before stopping the benchmark
+            # when a run exceeds the time limit.
+            if time_taken > max_time:
                 result_time[index, s] = time_taken
                 result_ar[index, s] = ar
                 result_ami[index, s] = ami

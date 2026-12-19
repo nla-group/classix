@@ -24,7 +24,7 @@ Then, you can check your Python enviroment in your Matlab using:
 
     pe = pyenv()
 
-In Windows platform, it might show the below information:
+On Windows, the output may look like this. Here, ``<PythonHome>`` stands for the Python installation directory.
 
 .. parsed-literal::
 
@@ -32,19 +32,20 @@ In Windows platform, it might show the below information:
     PythonEnvironment with properties:
 
             Version: "3.11"
-        Executable: "c:\Users\...\AppData\Local\Programs\Python\Python311\python.exe"
-            Library: "c:\Users\...\AppData\Local\Programs\Python\Python311\python311.dll"
-                Home: "c:\Users\...\AppData\Local\Programs\Python\Python311"
+        Executable: "<PythonHome>\python.exe"
+            Library: "<PythonHome>\python311.dll"
+                Home: "<PythonHome>"
             Status: NotLoaded
         ExecutionMode: InProcess
 
 
 
-Otherwise, you can setup enviroment in your Matlab via below command:
+For a per-user installation of Python 3.11 on Windows, select the interpreter before MATLAB loads Python.
 
 .. code:: matlab
 
-    pe = pyenv(Version="C:\Users\cclcq\AppData\Local\Programs\Python\Python311\python.exe")
+    pythonExe = fullfile(getenv('LOCALAPPDATA'), 'Programs', 'Python', 'Python311', 'python.exe');
+    pe = pyenv(Version=pythonExe)
 
 
 All Python commands must be prefixed with py. So, to compute the Python command math.sqrt(42) we simply do:
@@ -112,8 +113,8 @@ To setup the enviroment, use:
 
 .. code:: matlab
 
-    setenv('TCL_LIBRARY', 'C:\Program Files\Python311\tcl\tcl8.6')
-    setenv('TK_LIBRARY', 'C:\Program Files\Python311\tcl\tk8.6')
+    setenv('TCL_LIBRARY', fullfile(pe.Home, 'tcl', 'tcl8.6'))
+    setenv('TK_LIBRARY', fullfile(pe.Home, 'tcl', 'tk8.6'))
     clx.explain(X, plot=true)
 
 

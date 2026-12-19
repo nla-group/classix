@@ -1,8 +1,26 @@
+# Python caches and local environments
 __pycache__/
-*.pyc
-*.so
+*.py[co]
+.venv/
+
+# Build outputs and compiled extensions
+build/
+dist/
+wheelhouse/
 *.egg-info/
-linkage_*.pdf
+*.so
+*.pyd
+
+# Tests and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Notebook autosaves
+.ipynb_checkpoints/
+
+# Generated figures
 *.svg
 *.pdf
-dist/

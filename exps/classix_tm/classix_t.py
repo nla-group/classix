@@ -286,7 +286,7 @@ class CLASSIX_T:
                         return connected_path
                     
                     else:
-                        # If no connection path is found, print that there is no connection, there must be something wrong with the code
+                        # Report a missing path between groups in the same cluster.
                         print(f"No connection path found between {ind1} and {ind2}, although they belong to different groups in the same cluster. Please check the program for bugs!")
                         return None
 

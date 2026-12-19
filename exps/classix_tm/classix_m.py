@@ -169,9 +169,9 @@ class CLASSIX_M:
                     try:
                         if cs[labels_sp_copy_2[j]]>=minPts:
                             label_sp[iii] = labels_sp_copy_2[j]
-                            # Instead of having a separate Adjanceny matrix for the points merged with minPts criteria
-                            # we can just update the old Adjacency matrix here. The issue is that the distance matrix will
-                            # have some weird discrepancies.
+                            # Mark minPts reassignments with 2 in the shared
+                            # adjacency matrix. These edges record cluster
+                            # membership and can span larger distances.
                             self.Adj[iii, j] = 2
                             self.Adj[j, iii] = 2
                             break
@@ -240,7 +240,7 @@ def explain(self, ind1=None, ind2=None):
                         return connected_path
                     
                     else:
-                        # If no connection path is found, print that there is no connection, there must be something wrong with the code
+                        # Report a missing path between groups in the same cluster.
                         print(f"No connection path found between {ind1} and {ind2}, although they belong to different groups in the same cluster. Please check the program for bugs!")
                         return None
 

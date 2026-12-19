@@ -18,7 +18,7 @@ authors = [
     {name = "Kaustubh Roy", email = "kaustubh.roy1995@gmail.com"}
 ]
 license = { text = "MIT" }
-requires-python = ">=3.8, <3.15"
+requires-python = ">=3.9, <3.15"
 classifiers = [
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
@@ -48,7 +48,6 @@ Repository = "https://github.com/nla-group/CLASSIX.git"
 
 [tool.setuptools]
 packages = ["classix"]
-license-files = []
 
 [tool.setuptools.package-data]
 classix = ["*.pyx", "*.pxd", "*.pxi", "*.cpp"]

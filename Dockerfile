@@ -1,7 +1,6 @@
 # Dockerfile for CLASSIX (multi-arch support)
 FROM python:3.10-slim
 
-LABEL maintainer="your@email.com"
 LABEL description="CLASSIX clustering library with multi-arch support"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

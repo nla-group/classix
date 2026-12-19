@@ -267,16 +267,16 @@ def density_merge(data, splist, radius, sort_vals, half_nrm2):
         
         neigbor_sp = spdata[i+1:last_j]
         
-        # THIS PART WE OMIT THE FAST QUERY WITH EARLY STOPPING CAUSE WE DON'T THINK EARLY STOPPING IN PYTHON CODE CAN BE FASTER THAN 
-        # PYTHON BROADCAST, BUT IN THE CYTHON CODE, WE IMPLEMENT FAST QUERY WITH EARLY STOPPING BY LEVERAGING THE ADVANTAGE OF SORTED 
-        # AGGREGATION.
-        # index_overlap = euclid(2*half_nrm2_sp[i+1:last_j], neigbor_sp, sp1) <= radius_2 # 2*distance_scale*radius
+        # A single matrix-vector product evaluates the sorted candidate window.
+        # Combining the dot products with the half norms gives half the squared
+        # distance between centers. The exact overlap check runs only for
+        # candidates that pass this filter.
 
         index_overlap = half_nrm2_sp[i+1:last_j] - np.matmul(neigbor_sp, sp1) <= radius_2 - half_nrm2_sp[i]
         
         select_stps = i+1 + np.where(index_overlap)[0]
-        # calculate their neighbors ...1)
-        # later decide whether sps should merge with neighbors
+        # Skip the neighborhood lookup when the candidate set is empty.
+        # Otherwise the same neighborhood is reused for all candidates.
         if not np.any(index_overlap):
             continue
 
