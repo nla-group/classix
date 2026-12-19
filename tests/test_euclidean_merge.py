@@ -2,7 +2,6 @@
 
 from collections import Counter
 from importlib import import_module
-import sys
 
 import numpy as np
 import pytest
@@ -14,8 +13,6 @@ from classix import CLASSIX
 @pytest.fixture(params=["merge_ed", "merge_ed_cm", "merge_ed_cm_win"])
 def backend(request):
     name = request.param
-    if sys.platform == "win32" and name == "merge_ed_cm":
-        pytest.skip("This kernel requires a 64-bit C long")
     try:
         return import_module("classix." + name)
     except ModuleNotFoundError as exc:

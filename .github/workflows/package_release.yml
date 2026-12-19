@@ -1,28 +1,59 @@
 name: Build distributions
 
 on:
-  release:
-    types: [published]
   push:
-    branches:
-      - master
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ['3.9', '3.14']
+  sdist:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
+          python-version: '3.12'
+      - run: python -m pip install build packaging twine
+      - name: Check source version and Git tag before compiling
+        run: python tools/check_release.py --version-only
+      - run: python -m unittest discover -s tools -p 'test_release.py' -v
+      - run: python -m build --sdist --outdir source-dist
+      - run: python tools/check_release.py --sdist-only source-dist
+      - run: python -m twine check --strict source-dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-sdist
+          path: source-dist/*.tar.gz
+          if-no-files-found: error
+
+  build:
+    needs: sdist
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.14']
+    steps:
+      - uses: actions/setup-python@v6
+        with:
           python-version: ${{ matrix.python-version }}
-      - name: Build sdist and wheel
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-sdist
+          path: source-dist
+      - name: Build and install the wheel from the source archive
         run: |
-          python -m pip install --upgrade pip build
-          python -m build
-      - name: Check installed wheel
+          python -m pip install --upgrade pip build pytest
+          mkdir source
+          tar -xzf source-dist/*.tar.gz --strip-components=1 -C source
+          python -m build --wheel --outdir wheelhouse source
+          python -m pip install wheelhouse/*.whl
+      - name: Test the installed package outside the source tree
         run: |
-          python -m pip install dist/*.whl
-          python -I -c "import classix; assert classix.cython_is_available()"
+          cp -R source/tests source/tools "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          python tools/check_wheel.py

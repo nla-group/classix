@@ -15,7 +15,7 @@ if os.environ.get("CYTHON_TRACE"):
     define_macros.append(("CYTHON_TRACE", "1"))
 
 if sys.platform == "win32":
-    c_args = ["/O2"]
+    c_args = []  # MSVC and MinGW supply their own release flags.
 else:
     c_args = ["-O3"]
     
@@ -39,6 +39,7 @@ setup(
     ext_modules=cythonize(
         pyx_extensions,
         compiler_directives={"language_level": "3", "linetrace": bool(os.environ.get("CYTHON_TRACE"))},
+        build_dir="build/cython",
         annotate=False,
     ) + c_extensions,
     cmdclass={"build_ext": CustomBuildExt},

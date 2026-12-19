@@ -30,7 +30,7 @@ include "_merge_ed.pxi"
 
 
 cpdef distance_merge_mtg(double[:, :] data, list labels,
-                       long long[:, :] splist,  double radius, int minPts, double scale, 
+                       np.int64_t[:, :] splist,  double radius, int minPts, double scale,
                        double[:] sort_vals, double[:] half_nrm2):
 
     """
@@ -91,7 +91,7 @@ cpdef distance_merge_mtg(double[:, :] data, list labels,
 
 
 cpdef distance_merge(double[:, :] data, list labels,
-                       long long[:, :] splist, double radius, int minPts, double scale, 
+                       np.int64_t[:, :] splist, double radius, int minPts, double scale,
                        double[:] sort_vals, double[:] half_nrm2):
 
     """
@@ -152,7 +152,7 @@ cpdef distance_merge(double[:, :] data, list labels,
 
 
 # Disjoint set union
-cpdef density_merge(double[:, :] data, long long[:, :] splist, double radius, double[:] sort_vals, double[:] half_nrm2):
+cpdef density_merge(double[:, :] data, np.int64_t[:, :] splist, double radius, double[:] sort_vals, double[:] half_nrm2):
     """
     Implement CLASSIX's merging with disjoint-set data structure, default choice for the merging.
     
@@ -201,14 +201,14 @@ cpdef density_merge(double[:, :] data, long long[:, :] splist, double radius, do
     cdef int last_j
     
     cdef int len_sp = splist.shape[0]
-    cdef long long[:] splist_indices = splist.base[:, 0]
+    cdef np.int64_t[:] splist_indices = splist.base[:, 0]
     cdef double[:] sort_vals_sp = sort_vals.base[splist_indices]
     cdef double[:] half_nrm2_sp = half_nrm2.base[splist_indices]
 
     cdef double[:, :] spdata = data.base[splist_indices]
 
     cdef double[:, :] neigbor_sp
-    cdef long long[:] select_stps
+    cdef np.intp_t[:] select_stps
     cdef np.ndarray[np.npy_bool, ndim=1, cast=True] index_overlap, c1, c2
     
     volume = np.pi**(ndim/2) * radius** ndim / gamma( ndim/2+1 ) + np.finfo(float).eps

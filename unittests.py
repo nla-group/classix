@@ -1,4 +1,5 @@
 import classix
+from contextlib import contextmanager
 import unittest
 import numpy as np
 import pandas as pd
@@ -13,6 +14,18 @@ from classix.clustering import (
 import tempfile
 import os
 import platform
+
+
+@contextmanager
+def temporary_working_directory():
+    # Windows cannot remove a directory while the process is still inside it.
+    previous = os.getcwd()
+    with tempfile.TemporaryDirectory() as directory:
+        os.chdir(directory)
+        try:
+            yield
+        finally:
+            os.chdir(previous)
 
 
 class TestCoverageBoosting(unittest.TestCase):
@@ -322,8 +335,7 @@ class TestCoverageBoosting(unittest.TestCase):
             # Need to call explain first to initialize x_pca and s_pca
             clx.explain(X, plot=False)
             
-            with tempfile.TemporaryDirectory() as tmpdir:
-                os.chdir(tmpdir)
+            with temporary_working_directory():
                 
                 # Test with PDF
                 clx.explain_viz(showalldata=True, showallgroups=True, 
@@ -351,8 +363,7 @@ class TestCoverageBoosting(unittest.TestCase):
             clx = CLASSIX(radius=0.5, minPts=3, verbose=0)
             clx.fit(X)
             
-            with tempfile.TemporaryDirectory() as tmpdir:
-                os.chdir(tmpdir)
+            with temporary_working_directory():
                 
                 # Test PDF
                 clx.explain(X, 0, 50, plot=False, savefig=True, fmt='pdf')

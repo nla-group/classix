@@ -7,6 +7,9 @@ __pycache__/
 build/
 dist/
 wheelhouse/
+source-dist/
+candidate/
+release-candidate/
 *.egg-info/
 *.so
 *.pyd

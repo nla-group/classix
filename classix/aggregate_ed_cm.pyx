@@ -63,7 +63,7 @@ cpdef pca_aggregate(double[:,:] data, str sorting='pca', double tol=0.5):
 
     cdef double[:] sort_vals
     cdef double[:, :] U1, _
-    cdef long long[:] ind
+    cdef np.intp_t[:] ind
     cdef unsigned int lab=0, nr_dist=0, num_group
     cdef double[:] clustc 
     
@@ -168,7 +168,7 @@ cpdef general_aggregate(double[:,:] data, str sorting, double tol=0.5):
     cdef Py_ssize_t len_ind = data.shape[0] # size of data
     cdef double[:] sort_vals
     cdef double[:, :] U1, _  # = np.empty((len_ind, ), dtype=float)
-    cdef long long[:] ind # = np.empty((len_ind, ), dtype=int)
+    cdef np.intp_t[:] ind # = np.empty((len_ind, ), dtype=int)
     cdef unsigned int lab=0, nr_dist=0, num_group
     cdef double[:] clustc # starting point coordinates
     cdef double dist
@@ -287,7 +287,7 @@ cpdef lm_aggregate(double[:,:] data, str sorting, double tol=0.5):
     cdef Py_ssize_t len_ind = data.shape[0] # size of data
     cdef double[:] sort_vals
     cdef double[:, :] U1, _  # = np.empty((len_ind, ), dtype=float)
-    cdef long long[:] ind # = np.empty((len_ind, ), dtype=int)
+    cdef np.intp_t[:] ind # = np.empty((len_ind, ), dtype=int)
     cdef unsigned int lab=0, nr_dist=0, num_group
     cdef double[:] clustc # starting point coordinates
     cdef double dist

@@ -1,0 +1,7 @@
+include LICENSE README.rst
+recursive-include classix *.pyx *.pxi
+include classix/spmv.cpp
+recursive-include tests *.py
+recursive-include tools *.py
+prune build
+global-exclude *.c aggregate_td_cm.cpp *.pyd *.so *.py[cod] *.o *.obj *.lib

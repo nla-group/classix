@@ -91,7 +91,8 @@ def _merge_distance(data, labels, splist, radius, min_pts, scale, sort_vals,
     sizes = splist[:, 1]
     centers = data[starts]
     scores = sort_vals[starts]
-    labels = np.asarray(labels)
+    # NumPy 1.x on Windows infers int32 for Python integer lists.
+    labels = np.asarray(labels, dtype=np.int64 if isinstance(labels, list) else None)
     ids, canonical = _initial_components(labels[starts])
     components = _Components(len(starts))
     active = sizes >= min_pts if exclude_tiny else None

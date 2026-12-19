@@ -77,7 +77,7 @@ cpdef pca_aggregate(np.ndarray[np.float64_t, ndim=2] data, str sorting='pca', do
     cdef list splist = list() 
     cdef np.ndarray[np.float64_t, ndim=1] sort_vals
     cdef np.ndarray[np.float64_t, ndim=1] clustc
-    cdef np.ndarray[np.int64_t, ndim=1] ind
+    cdef np.ndarray[np.intp_t, ndim=1] ind
     cdef Py_ssize_t i, j
 
     cdef double[:] ips
@@ -183,7 +183,7 @@ cpdef general_aggregate(np.ndarray[np.float64_t, ndim=2] data, str sorting="pca"
     cdef list splist = list() 
     cdef np.ndarray[np.float64_t, ndim=1] sort_vals
     cdef np.ndarray[np.float64_t, ndim=1] clustc
-    cdef np.ndarray[np.int64_t, ndim=1] ind
+    cdef np.ndarray[np.intp_t, ndim=1] ind
     cdef Py_ssize_t i, j, coord
     
     cdef double half_r2 = tol**2 * 0.5
@@ -309,7 +309,7 @@ cpdef lm_aggregate(np.ndarray[np.float64_t, ndim=2] data, str sorting="pca", flo
     cdef list splist = list() # store the starting points
     cdef np.ndarray[np.float64_t, ndim=1] sort_vals
     cdef np.ndarray[np.float64_t, ndim=1] clustc
-    cdef np.ndarray[np.int64_t, ndim=1] ind
+    cdef np.ndarray[np.intp_t, ndim=1] ind
     cdef Py_ssize_t i, j, coord
     
     
