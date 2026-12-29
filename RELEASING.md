@@ -1,19 +1,38 @@
 # Releasing CLASSIX
 
-GitHub Actions builds and tests the distributions. A maintainer publishes the
-reviewed files from a local machine. Neither workflow needs a PyPI token.
+[Release wheels](https://github.com/nla-group/classix/actions/workflows/wheels.yml)
+builds and tests the distributions. A manual run stops after validation. A
+`v*` tag push in `nla-group/classix` also requests approval to publish the
+verified files to [PyPI](https://pypi.org/project/classixclustering/).
+
+## Configure publishing before the first release
+
+1. In [Settings → Environments](https://github.com/nla-group/classix/settings/environments),
+   create `pypi`. Enable **Required reviewers** and select the release
+   maintainer or team. Leave **Prevent self-review** off if the only reviewer
+   also pushes the tag. Disable **Allow administrators to bypass configured
+   protection rules**.
+2. Under **Deployment branches and tags**, choose **Selected branches and
+   tags**. Add a **Tag** rule for `v*` and save the settings.
+3. In [PyPI projects](https://pypi.org/manage/projects/), open
+   **classixclustering → Manage → Publishing**. Configure a
+   [GitHub Trusted Publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+   with owner `nla-group`, repository `classix`, workflow filename `wheels.yml`
+   and environment `pypi`. Specify the environment even though the field is
+   optional. Only the publish job requests an OIDC token. No PyPI token is
+   needed in GitHub.
 
 ## Prepare the source
 
-1. Update the literal `__version__` in `classix/__init__.py`. Check that the
-   version is available on [PyPI](https://pypi.org/project/classixclustering/#history).
+1. Update the literal `__version__` in `classix/__init__.py`. Confirm that the
+   version is unused in the [release history](https://pypi.org/project/classixclustering/#history).
 2. Run `python -m unittest discover -s tools -p "test_release.py" -v` with
    `packaging` installed. Review and push the intended changes.
-3. In [Release wheels](https://github.com/nla-group/classix/actions/workflows/wheels.yml),
-   select **Run workflow** and choose the release branch. Alternatively, push a
-   tag named `v<version>` at the reviewed commit. The tag must match the package
-   version before any compilation starts. Re-running an older run uses its
-   original commit and workflow, which may include an automatic upload step.
+3. For a dry run, select **Run workflow** and choose the release branch.
+   **Publish to PyPI** is skipped for all manual runs, even on a tag.
+4. To request publication, push a new `v<version>` tag at the reviewed commit
+   containing this workflow. The tag must match the package version before
+   compilation starts. Re-running an older run uses its original workflow.
 
 ## Build and test
 
@@ -36,12 +55,32 @@ Some dependencies may require a newer OS. Update the workflow, the
 cibuildwheel selectors and `tools/check_release.py` together when changing
 the supported targets.
 
-## Validate the download
+## Review and publish
 
-Confirm the run's commit ID and that all jobs succeeded. Download only
-**pypi-release-candidate** from the run's **Artifacts** section. Use the
-same commit locally. In PowerShell from the repository root, extract the
-archive into a new directory and validate all 34 files.
+1. Open the tag run in **Actions → Release wheels**. Verify the tag and commit,
+   the successful build and test jobs, and the `candidate` log confirming
+   33 wheels and one source archive. The **pypi-release-candidate** artifact
+   contains those 34 files.
+2. When **Publish to PyPI** is waiting, click **Review deployments**, select
+   **pypi**, then **Approve and deploy** to upload to production. Choose
+   **Reject** to stop publication.
+3. The job checks GitHub's review history for approval of `pypi` on this run.
+   If it cannot verify approval, it stops before downloading or uploading
+   files. Check **Required reviewers** if the approval prompt is missing.
+   After approval the job downloads the same artifact and publishes it
+   without rebuilding. Continue to [Verify the release](#verify-the-release).
+
+## Manual fallback
+
+Use this procedure for a build-only run when a local upload is necessary.
+Ensure no automated upload is pending or in progress for the same version.
+
+### Validate the download
+
+Confirm the run's commit ID and that all build and validation jobs succeeded.
+Download only **pypi-release-candidate** from the run's **Artifacts** section.
+Use the same commit locally. In PowerShell from the repository root, extract
+the archive into a new directory and validate all 34 files.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -58,7 +97,7 @@ $checked = Get-ChildItem .\release-candidate -File | Get-FileHash -Algorithm SHA
 Check the printed version and the count of 33 wheels and one source archive.
 Keep the PowerShell session open so the hashes remain available.
 
-## Publish manually
+### Publish manually
 
 This step uploads files to production PyPI. Use a project-scoped API token
 for `classixclustering` and enter it at the Twine prompt. Keep the token out
@@ -71,6 +110,8 @@ $current = $files | Get-FileHash -Algorithm SHA256 -ErrorAction Stop
 if (Compare-Object $checked $current -Property Path,Hash) { throw 'Files changed.' }
 uvx --python 3.12 twine upload --repository-url https://upload.pypi.org/legacy/ --username __token__ @files
 ```
+
+## Verify the release
 
 Check the published file list and SHA256 values on PyPI. If an upload was
 interrupted, verify what reached PyPI before retrying with only the missing
