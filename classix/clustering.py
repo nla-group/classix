@@ -827,12 +827,10 @@ class CLASSIX:
             distance_metric = "euclidean"
         
         elif self.metric == 'manhattan':
-            # Manhattan preprocessing
-            mu_new = data.min(axis=0)
-            processed_data = data - mu_new
-            sort_vals_new = np.sum(processed_data, axis=1)
-            mext_new = np.median(sort_vals_new) or 1.0
-            processed_data /= mext_new
+            if data.shape[1] != self.sp_data_pts.shape[1]:
+                raise ValueError("New data must have the same number of features.")
+            # Use the same fitted transform as the group representatives.
+            processed_data = self.preprocessing(data)
             
             # splist_ is 1D for manhattan
             group_centers = self.sp_data_pts
@@ -858,7 +856,7 @@ class CLASSIX:
             raise ValueError(f"Unsupported metric: {self.metric}")
         
         if self.metric != 'tanimoto':
-            # Preprocess the whole batch first (especially for Manhattan).
+            # Bound the distance matrix size by comparing queries in blocks.
             # Group order is unchanged, including the first match on ties.
             nearest_group_idx = np.empty(n_new, dtype=np.intp)
             rows = max(1, (8 * 1024**2) // (8 * max(1, len(group_centers))))
@@ -2546,8 +2544,7 @@ class CLASSIX:
         Returns
         -------
         transformed : ndarray of shape (n_samples, n_features)
-            Data shifted and scaled using the fitted Euclidean preprocessing
-            parameters.
+            Data shifted and scaled using the fitted preprocessing parameters.
 
         Raises
         ------

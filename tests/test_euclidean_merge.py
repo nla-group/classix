@@ -96,23 +96,85 @@ def test_cache_refit_and_inverse_permutation():
 
 
 @pytest.mark.parametrize("metric", ["euclidean", "manhattan"])
-def test_prediction_across_blocks(metric):
+def test_prediction_across_blocks(metric, monkeypatch):
     x = np.arange(257, dtype=float)[:, None]
     q = np.linspace(-5, 275, 4999)[:, None]
     model = CLASSIX(metric=metric, sorting=None, radius=0.001, verbose=0).fit(x)
+    query = model.preprocessing(q)
     if metric == "euclidean":
-        query = model.preprocessing(q)
         starts = model.splist_[:, 0]
         kind = "euclidean"
     else:
-        query = q - q.min(axis=0)
-        query /= np.median(query.sum(axis=1))
         starts = model.splist_
         kind = "cityblock"
     assert len(q) * len(starts) > 1024**2
     nearest = cdist(model.sp_data_pts, query, metric=kind).argmin(axis=0)
     expected = model.labels_[model.ind[starts[nearest]]]
+    blocks = []
+
+    def record_block(a, b, **kwargs):
+        blocks.append((len(a), len(b)))
+        return cdist(a, b, **kwargs)
+
+    monkeypatch.setattr("classix.clustering.distance.cdist", record_block)
     np.testing.assert_array_equal(model.predict(q), expected)
+    assert len(blocks) > 1
+    assert sum(rows for rows, _ in blocks) == len(q)
+    assert all(rows * columns <= 1024**2 for rows, columns in blocks)
+
+
+def _raw_manhattan_prediction(model, training, query):
+    starts = model.ind[model.splist_]
+    distances = np.abs(query[:, None, :] - training[starts]).sum(axis=2)
+    return model.labels_[starts[distances.argmin(axis=1)]]
+
+
+@pytest.mark.parametrize("offset, scale", [([0, 0], 1.0), ([13, -7], 3.5)])
+@pytest.mark.parametrize("case", ["separated", "zero_median", "constant"])
+def test_manhattan_prediction_uses_fitted_preprocessing(case, offset, scale):
+    if case == "separated":
+        x = np.array([[0, 0], [0.1, 0], [10, 10], [10.1, 10]])
+    elif case == "zero_median":
+        x = np.array([[0, 0], [0, 0], [0, 0], [10, 10]])
+    else:
+        x = np.zeros((4, 2))
+    x = x * scale + offset
+    q = np.array([[0.05, 0], [10.05, 10]]) * scale + offset
+    model = CLASSIX(metric="manhattan", radius=0.1, minPts=0, verbose=0).fit(x)
+    shift, factor = model.mu_.copy(), model.dataScale_
+    labels = model.labels_.copy()
+    assert len(np.unique(labels)) == (1 if case == "constant" else 2)
+    if case != "separated":
+        assert factor == 1.0
+    for query in (q, q[::-1], np.tile(q, (3, 1))):
+        expected = _raw_manhattan_prediction(model, x, query)
+        np.testing.assert_array_equal(model.predict(query), expected)
+        single = np.concatenate([model.predict(row[None, :]) for row in query])
+        np.testing.assert_array_equal(single, expected)
+    np.testing.assert_array_equal(model.mu_, shift)
+    np.testing.assert_array_equal(model.labels_, labels)
+    assert model.dataScale_ == factor
+
+
+@pytest.mark.parametrize("width", [1, 3])
+def test_manhattan_prediction_rejects_feature_mismatch(width):
+    x = np.array([[0.0, 0.0], [1.0, 1.0]])
+    model = CLASSIX(metric="manhattan", radius=0.1, verbose=0).fit(x)
+    with pytest.raises(ValueError):
+        model.predict(np.zeros((1, width)))
+
+
+def test_manhattan_prediction_maps_merged_groups():
+    x = np.array([[0, 0], [1, 0], [2, 0], [10, 10], [11, 10], [12, 10]])
+    model = CLASSIX(
+        metric="manhattan", radius=0.1, mergeScale=2.1, verbose=0
+    ).fit(x)
+    assert len(np.unique(model.groups_)) > len(np.unique(model.labels_)) == 2
+    q = np.tile([[1.9, 0], [11.9, 10]], (3, 1))
+    expected = _raw_manhattan_prediction(model, x, q)
+    np.testing.assert_array_equal(model.predict(q), expected)
+    single = np.concatenate([model.predict(row[None, :]) for row in q])
+    np.testing.assert_array_equal(single, expected)
 
 
 def test_density_path_duplicate_edges():
