@@ -26,11 +26,18 @@ jobs:
           - {os: windows-11-arm, arch: ARM64}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: matrix.os == 'macos-15'
+        with:
+          sparse-checkout: |
+            .github/actions/test-numpy1
+            tests
+            tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sdist
           path: source-dist
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
       - name: Locate the single source distribution
@@ -42,13 +49,27 @@ jobs:
           archive, = Path('source-dist').glob('*.tar.gz')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print(f'archive={archive.resolve()}', file=output)
-      - uses: pypa/cibuildwheel@v4.2.1
+      - uses: pypa/cibuildwheel@e090b81e30c4d855ea63bf4b6e59204c09a101ae # v4.2.1
+        id: build
         with:
           package-dir: ${{ steps.source.outputs.archive }}
           output-dir: wheelhouse
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      # Reuse the Apple Silicon runner and test both versions even if the first fails.
+      - name: Test Apple Silicon wheels with Python 3.9 and NumPy 1.24.4
+        if: matrix.os == 'macos-15'
+        uses: ./.github/actions/test-numpy1
+        with: &numpy39
+          python: '3.9'
+          numpy: '1.24.4'
+      - name: Test Apple Silicon wheels with Python 3.12 and NumPy 1.26.4
+        if: ${{ !cancelled() && matrix.os == 'macos-15' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/test-numpy1
+        with: &numpy312
+          python: '3.12'
+          numpy: '1.26.4'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
@@ -56,57 +77,45 @@ jobs:
 
   numpy1:
     needs: wheels
+    name: numpy1 (${{ matrix.os }}, ${{ matrix.versions.python }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-15]
-        python: ['3.9', '3.12']
-        include:
-          - python: '3.9'
-            numpy: '1.24.4'
-          - python: '3.12'
-            numpy: '1.26.4'
+        os: [ubuntu-24.04, windows-latest]
+        versions: [*numpy39, *numpy312]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse
-      - name: Test the same binary with NumPy 1.x
-        shell: bash
-        run: |
-          py='${{ matrix.python }}'
-          abi="cp${py/./}"
-          python -m pip install --only-binary=:all: "numpy==${{ matrix.numpy }}" pytest wheelhouse/*-"$abi"-"$abi"-*.whl
-          cp -R tests tools "$RUNNER_TEMP/"
-          cd "$RUNNER_TEMP"
-          python tools/check_wheel.py
+      - uses: ./.github/actions/test-numpy1
+        with:
+          python: ${{ matrix.versions.python }}
+          numpy: ${{ matrix.versions.numpy }}
 
   candidate:
     needs: [source, wheels, numpy1]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: wheels-*
           merge-multiple: true
           path: candidate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sdist
           path: candidate
       - run: python -m pip install packaging twine
       - run: python tools/check_release.py candidate
       - run: python -m twine check --strict candidate/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pypi-release-candidate
           path: candidate/*

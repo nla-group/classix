@@ -40,8 +40,11 @@ The source job builds one source distribution. All wheel builds use that
 archive. Ubuntu 24.04 tests the oldest and newest supported Python versions.
 Each release wheel must load eight Cython extensions and the C++ module
 `spmv`, cluster numerical data and pass the regression tests without skips.
-Additional jobs test the same binaries with NumPy 1.24.4 on Python 3.9 and
-NumPy 1.26.4 on Python 3.12 on Linux x86_64, macOS arm64 and Windows x64.
+On Linux x86_64, macOS arm64 and Windows x64, the workflow tests the same
+wheels again in separate virtual environments with NumPy 1.24.4 on Python
+3.9 and NumPy 1.26.4 on Python 3.12. Apple Silicon runs both checks on the
+build runner before uploading its wheels. Linux and Windows use separate
+jobs. All checks must pass before the release candidate can be assembled.
 
 | Platform | CPU | Standard CPython | Wheels |
 | --- | --- | --- | ---: |

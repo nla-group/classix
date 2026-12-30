@@ -1,0 +1,40 @@
+name: Test a CLASSIX wheel with NumPy 1.x
+description: Install one existing wheel in a clean environment and run the release tests outside the checkout.
+inputs:
+  python:
+    description: CPython major and minor version
+    required: true
+  numpy:
+    description: Exact NumPy version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: ${{ inputs.python }}
+    - name: Test the installed wheel
+      shell: python
+      env:
+        PYTHON_VERSION: ${{ inputs.python }}
+        NUMPY_VERSION: ${{ inputs.numpy }}
+      run: |
+        import os
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        abi = "cp" + os.environ["PYTHON_VERSION"].replace(".", "")
+        wheel, = Path("wheelhouse").glob(f"classixclustering-*-{abi}-{abi}-*.whl")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = root / "venv"
+            subprocess.run([sys.executable, "-m", "venv", env], check=True)
+            python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            subprocess.run([python, "-m", "pip", "install", "--only-binary=:all:",
+                            f"numpy=={os.environ['NUMPY_VERSION']}", "pytest", wheel], check=True)
+            for folder in ("tests", "tools"):
+                shutil.copytree(folder, root / folder)
+            subprocess.run([python, "tools/check_wheel.py"], cwd=root, check=True)

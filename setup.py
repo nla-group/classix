@@ -39,7 +39,7 @@ setup(
     ext_modules=cythonize(
         pyx_extensions,
         compiler_directives={"language_level": "3", "linetrace": bool(os.environ.get("CYTHON_TRACE"))},
-        build_dir="build/cython",
+        build_dir=os.path.join("build", "cython"),
         annotate=False,
     ) + c_extensions,
     cmdclass={"build_ext": CustomBuildExt},
