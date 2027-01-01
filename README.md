@@ -78,6 +78,20 @@ clx.explain(data=data, plot=True)
 
 You can also cluster out-of-sample data using ``predict()`` after the model is fitted, e.g., `clx.predict(data.iloc[:1000])` 
 
+Use CLASSIX as the final step of a scikit-learn pipeline. The original `fit_transform(X)` method still returns labels.
+
+```python
+from classix import CLASSIX
+from sklearn.datasets import make_blobs
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, _ = make_blobs(n_samples=1000, centers=3, random_state=1)
+model = make_pipeline(StandardScaler(), CLASSIX(radius=0.4, verbose=0))
+labels = model.fit_predict(X[:800])
+new_labels = model.predict(X[800:])
+```
+
 ## The explain method
 
 CLASSIX is an *explainable* clustering method. To get an overview of the computed clusters, type:

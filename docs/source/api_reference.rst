@@ -13,6 +13,10 @@ Estimator
    :undoc-members:
    :show-inheritance:
 
+   .. automethod:: fit_predict
+   .. automethod:: get_params
+   .. automethod:: set_params
+
 Top-level helpers
 -----------------
 

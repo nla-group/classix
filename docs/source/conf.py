@@ -1,21 +1,15 @@
-# import os
-# import sys
-# sys.path.insert(0, os.path.abspath('.'))
-
-
 # -- Project information -----------------------------------------------------
+from pathlib import Path
 import sys
-import os
 
-
-sys.path.insert(0, os.path.abspath('../..'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from classix import __version__
 
 project = 'CLASSIX'
 copyright = '2026 Stefan Güttel, Xinye Chen'
 author = 'Stefan Güttel, Xinye Chen'
 
-# The full version, including alpha/beta/rc tags
-release = '1.5.2'
+release = __version__
 
 
 # -- General configuration ---------------------------------------------------

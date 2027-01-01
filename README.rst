@@ -33,6 +33,7 @@ CLASSIX has the following dependencies for its clustering functionality:
 * cython
 * numpy
 * scipy
+* scikit-learn
 * requests
 
 and requires the following packages for data visualization:
@@ -74,7 +75,7 @@ Example usage:
 
     # Employ CLASSIX clustering
     clx = CLASSIX(sorting='pca', verbose=1)
-    clx.fit(X)
+    labels = clx.fit_predict(X)
 
 
 ----------

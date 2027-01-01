@@ -78,6 +78,20 @@ clx.explain(data=data, plot=True)
 
 模型拟合后，还可以使用 ``predict()`` 对样本外数据进行聚类，例如 `clx.predict(data.iloc[:1000])`。
 
+可以将 CLASSIX 作为 scikit-learn 流水线的最后一步。原有的 `fit_transform(X)` 方法仍然返回聚类标签。
+
+```python
+from classix import CLASSIX
+from sklearn.datasets import make_blobs
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, _ = make_blobs(n_samples=1000, centers=3, random_state=1)
+model = make_pipeline(StandardScaler(), CLASSIX(radius=0.4, verbose=0))
+labels = model.fit_predict(X[:800])
+new_labels = model.predict(X[800:])
+```
+
 ## explain 方法
 
 CLASSIX 是一种*可解释*的聚类方法。要查看计算所得聚类结果的概况，请输入：

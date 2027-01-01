@@ -32,11 +32,15 @@ jobs:
 
   build:
     needs: sdist
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ['3.9', '3.14']
+        os: [ubuntu-24.04]
+        include:
+          - {os: windows-latest, python-version: '3.12'}
+          - {os: macos-15, python-version: '3.12'}
     steps:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -46,14 +50,17 @@ jobs:
           name: release-sdist
           path: source-dist
       - name: Build and install the wheel from the source archive
+        shell: bash
         run: |
           python -m pip install --upgrade pip build pytest
           mkdir source
           tar -xzf source-dist/*.tar.gz --strip-components=1 -C source
           python -m build --wheel --outdir wheelhouse source
           python -m pip install wheelhouse/*.whl
-      - name: Test the installed package outside the source tree
+      - name: Check native extensions and sklearn compatibility outside the source tree
+        shell: bash
         run: |
-          cp -R source/tests source/tools "$RUNNER_TEMP/"
-          cd "$RUNNER_TEMP"
+          mkdir wheel-tests
+          cp -R source/tests source/tools wheel-tests/
+          cd wheel-tests
           python tools/check_wheel.py

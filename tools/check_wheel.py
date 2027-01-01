@@ -1,8 +1,12 @@
 """Exercise the installed CLASSIX wheel outside the project checkout."""
 from importlib import import_module, machinery, metadata
+import os
 from pathlib import Path
 import sys
 import warnings
+
+# Opt in before SciPy is imported so sklearn can run its Array API check.
+os.environ.setdefault("SCIPY_ARRAY_API", "1")
 
 import numpy as np
 import pytest
@@ -47,12 +51,12 @@ def check_numerics():
         warnings.filterwarnings("error", message=".*(not using Cython|roll back to Python).*")
         for metric in ("euclidean", "manhattan", "tanimoto"):
             model = classix.CLASSIX(metric=metric, radius=0.1, sorting="norm-mean", verbose=0)
+            labels = np.asarray(model.fit(x.copy()).labels_)
             merge = "classix.merge_ed_cm_win" if sys.platform == "win32" else "classix.merge_ed_cm"
             if (model._aggregate.__module__ != "classix.aggregate_ed_cm"
                     or model._distance_merge.__module__ != merge
                     or model._density_merge.__module__ != merge):
                 raise RuntimeError("Unexpected Euclidean backend")
-            labels = np.asarray(model.fit(x.copy()).labels_)
             # Compare partitions independently of the numerical cluster IDs.
             np.testing.assert_array_equal(labels[:, None] == labels, x[:, 0, None] == x[:, 0])
 
@@ -66,5 +70,8 @@ class NoSkips:
 if __name__ == "__main__":
     check_installation()
     check_numerics()
-    sys.exit(pytest.main(["-q", "--import-mode=importlib", "tests/test_euclidean_merge.py"],
-                         plugins=[NoSkips()]))
+    sys.exit(pytest.main(
+        ["-q", "--import-mode=importlib", "tests/test_euclidean_merge.py",
+         "tests/test_sklearn.py"],
+        plugins=[NoSkips()],
+    ))

@@ -32,7 +32,7 @@ Basic clustering
 ----------------
 
 CLASSIX follows the estimator conventions used by scikit-learn. Create an
-estimator, call ``fit`` or ``fit_transform``, and read the fitted labels from
+estimator, call ``fit`` or ``fit_predict``, and read the fitted labels from
 ``labels_``.
 
 .. code-block:: python
@@ -49,7 +49,7 @@ estimator, call ``fit`` or ``fit_transform``, and read the fitted labels from
    )
 
    clx = CLASSIX(radius=0.5, minPts=10, verbose=0)
-   labels = clx.fit_transform(X)
+   labels = clx.fit_predict(X)
 
    plt.scatter(X[:, 0], X[:, 1], c=labels, s=15, cmap="tab10")
    plt.axis("equal")
@@ -58,7 +58,10 @@ estimator, call ``fit`` or ``fit_transform``, and read the fitted labels from
 Useful fitted attributes include:
 
 ``labels_``
-    Final cluster label for each input sample.
+    Final cluster label for each input sample. Cluster IDs count from zero.
+    Density merging in version 1.6.0 uses consecutive IDs, so the same
+    partition can have different label numbers than in earlier versions.
+    The noise label remains ``-1``.
 
 ``groups_``
     Aggregation group label for each sorted sample.
@@ -71,6 +74,30 @@ Useful fitted attributes include:
 
 ``clusterSizes_``
     Number of samples in each final cluster.
+
+Using a scikit-learn pipeline
+-----------------------------
+
+Use CLASSIX as the final step. The pipeline fits the scaler on the training
+samples and applies the same scaling to new samples before prediction.
+
+.. code-block:: python
+
+   from sklearn.pipeline import make_pipeline
+   from sklearn.preprocessing import StandardScaler
+
+   pipeline = make_pipeline(StandardScaler(), CLASSIX(verbose=0))
+   pipeline.set_params(classix__radius=0.4)
+   labels = pipeline.fit_predict(X[:800])
+   new_labels = pipeline.predict(X[800:])
+
+Since version 1.6.0, CLASSIX accepts an optional target ``y`` and ignores it
+during clustering. Parameter validation takes place in ``fit``, including after
+``set_params``. Use a two-dimensional feature matrix in pipelines.
+The original ``fit_transform(X)`` method still returns cluster labels.
+The ``data=`` keyword remains available on ``fit``, ``fit_transform`` and
+``predict``. The fitted estimator records ``n_features_in_`` and, for data
+frames with string column names, ``feature_names_in_``.
 
 Choosing the metric
 -------------------

@@ -424,6 +424,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test invalid sorting type (not string or None)
         try:
             clx = CLASSIX(sorting=123, radius=0.5, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0  # Should have raised TypeError
         except TypeError:
             pass  # Expected
@@ -433,6 +434,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test invalid sorting value
         try:
             clx = CLASSIX(sorting='invalid', radius=0.5, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0  # Should have raised ValueError
         except ValueError:
             pass  # Expected
@@ -449,6 +451,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test negative radius
         try:
             clx = CLASSIX(radius=-0.5, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0  # Should have raised ValueError
         except ValueError:
             pass  # Expected
@@ -458,6 +461,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test zero radius
         try:
             clx = CLASSIX(radius=0, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except ValueError:
             pass
@@ -467,6 +471,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test invalid type
         try:
             clx = CLASSIX(radius='invalid', verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except TypeError:
             pass
@@ -483,6 +488,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test string type
         try:
             clx = CLASSIX(minPts='invalid', verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except (TypeError, ValueError):  # May raise either
             pass
@@ -492,6 +498,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test dict type
         try:
             clx = CLASSIX(minPts={}, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except (TypeError, ValueError):
             pass
@@ -501,6 +508,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test list type (has __len__)
         try:
             clx = CLASSIX(minPts=[1, 2], verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except (TypeError, ValueError):
             pass
@@ -510,6 +518,7 @@ class TestCoverageBoosting(unittest.TestCase):
         # Test negative value
         try:
             clx = CLASSIX(minPts=-1, verbose=0)
+            clx.fit([[0.0], [1.0]])
             checkpoint = 0
         except ValueError:
             pass

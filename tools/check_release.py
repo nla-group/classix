@@ -53,7 +53,7 @@ def check_source(path, version):
         raise ValueError(f"Unexpected source archive: {path.name}")
     required = {"setup.py", "pyproject.toml", "classix/__init__.py", "classix/spmv.cpp",
                 "classix/_merge_ed.pxi", "tools/check_wheel.py", "tools/check_release.py",
-                "tests/test_euclidean_merge.py", "PKG-INFO"}
+                "tests/test_euclidean_merge.py", "tests/test_sklearn.py", "PKG-INFO"}
     required.update(f"classix/{module}.pyx" for module in CYTHON_MODULES)
     prefix = f"{PROJECT}-{version}/"
     with tarfile.open(path) as archive:

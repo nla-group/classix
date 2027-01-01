@@ -20,6 +20,22 @@ from scipy.spatial import distance
 import scipy.sparse as sparse
 from time import time
 
+from sklearn.base import BaseEstimator, ClusterMixin
+from sklearn.exceptions import NotFittedError
+from sklearn.utils.validation import check_is_fitted
+
+try:
+    from sklearn.utils.metadata_routing import UNUSED
+except ImportError:  # scikit-learn < 1.3
+    UNUSED = None
+
+try:
+    from sklearn.utils.validation import validate_data
+except ImportError:  # scikit-learn < 1.6
+    def validate_data(estimator, X, **kwargs):
+        return estimator._validate_data(X, **kwargs)
+
+
 def cython_is_available(verbose=0):
     """Return whether the optimized Cython implementation is available.
 
@@ -350,15 +366,30 @@ def _inverse_permutation(ind):
     return inverse
 
 
-class NotFittedError(ValueError, AttributeError):
-    """Exception raised when a CLASSIX estimator is used before fitting."""
-        
-        
+def _fitted_alias(name):
+    """Keep historical read/write attributes backed by sklearn fitted state."""
+    return property(
+        lambda obj: getattr(obj, name),
+        lambda obj, value: setattr(obj, name, value),
+        lambda obj: delattr(obj, name),
+    )
 
-class CLASSIX:
+
+def _resolve_input(X, data):
+    """Accept the original data= keyword alongside sklearn's X=."""
+    if data is not None:
+        if X is not None:
+            raise TypeError("Specify either X or data, not both.")
+        return data
+    if X is None:
+        raise TypeError("Missing input X (or data).")
+    return X
+
+
+class CLASSIX(ClusterMixin, BaseEstimator):
     """Fast and explainable clustering based on sorting.
 
-    CLASSIX is a scikit-learn-like clustering estimator. It first sorts and
+    CLASSIX is a scikit-learn compatible clustering estimator. It first sorts and
     aggregates nearby samples into small groups represented by starting points,
     then optionally merges those groups into final clusters. The implementation
     emphasizes speed, low memory use, and post-hoc explanations of why samples
@@ -419,6 +450,15 @@ class CLASSIX:
 
     Attributes
     ----------
+    n_features_in_ : int
+        Number of features seen during fitting.
+
+    feature_names_in_ : numpy.ndarray of str
+        Feature names when the input has string column names.
+
+    metric_ : str
+        Normalized metric used for the fitted data.
+
     groups_ : numpy.ndarray
         Aggregation group labels in sorted-data order.
 
@@ -445,119 +485,159 @@ class CLASSIX:
     sorting. https://arxiv.org/abs/2202.01456
     """
         
-    def __init__(self, sorting="pca", metric='euclidean', radius=0.5, minPts=1, group_merging="distance", mergeScale=1.5, 
-                 post_alloc=True, mergeTinyGroups=True, verbose=1, short_log_form=True): 
-        """Initialize the CLASSIX clustering estimator."""
-        
-        self.metric = metric.lower()
-        if self.metric not in ['euclidean', 'manhattan', 'tanimoto']:
-            raise ValueError("Only 'euclidean', 'manhattan', and 'tanimoto' are supported now.")
-        
-        if self.metric == 'manhattan' and sorting not in ['sum', 'popcount', None]:
-            sorting = 'sum'  # Manhattan clustering uses sum-based sorting.
-        self.__verbose = verbose
-        self.minPts = int(minPts)
+    # data= is an alias for X, not metadata to forward from a pipeline.
+    if UNUSED is not None:
+        __metadata_request__fit = {"data": UNUSED}
+        __metadata_request__predict = {"data": UNUSED}
 
+    # Existing clients read these names directly, including in explanations.
+    ind = _fitted_alias("ind_")
+    inverse_ind = _fitted_alias("inverse_ind_")
+    sp_data_pts = _fitted_alias("sp_data_pts_")
+    old_cluster_count = _fitted_alias("old_cluster_count_")
+    merge_groups = _fitted_alias("merge_groups_")
+    Adj = _fitted_alias("Adj_")
+    t1_prepare = _fitted_alias("t1_prepare_")
+    t2_aggregate = _fitted_alias("t2_aggregate_")
+    t3_merge = _fitted_alias("t3_merge_")
+    t4_minPts = _fitted_alias("t4_minPts_")
+
+    def __init__(self, sorting="pca", metric="euclidean", radius=0.5, minPts=1,
+                 group_merging="distance", mergeScale=1.5, post_alloc=True,
+                 mergeTinyGroups=True, verbose=1, short_log_form=True):
         self.sorting = sorting
+        self.metric = metric
         self.radius = radius
+        self.minPts = minPts
         self.group_merging = group_merging
+        self.mergeScale = mergeScale
+        self.post_alloc = post_alloc
+        self.mergeTinyGroups = mergeTinyGroups
+        self.verbose = verbose
+        self.short_log_form = short_log_form
 
-        self.mergeScale_ = mergeScale # For distance measure, usually, we do not use this parameter
-        self.__post_alloc = post_alloc
-        self.__mergeTinyGroups = mergeTinyGroups
-        self.__truncate = short_log_form
-        self.labels_ = None
-        
-        self._gcIndices = np.frompyfunc(self.gc2ind, 1, 1)
-                     
-        if self.__verbose:
-            print(self)
-        
+    def __sklearn_is_fitted__(self):
+        return getattr(self, "__fit__", False)
 
-        from . import __enable_cython__
-        self.__enable_cython__ = __enable_cython__
-        self.__enable_aggregate_cython__ = False
+    @staticmethod
+    def _check_min_pts(value):
+        if not isinstance(value, numbers.Real) or isinstance(value, bool):
+            raise TypeError("minPts must be a number.")
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("minPts must be finite and non-negative.")
+        return int(value)
+
+    def _check_parameters(self):
+        if not isinstance(self.metric, str) or self.metric.lower() not in (
+            "euclidean", "manhattan", "tanimoto"
+        ):
+            raise ValueError("metric must be 'euclidean', 'manhattan' or 'tanimoto'.")
+        if self.sorting is not None and not isinstance(self.sorting, str):
+            raise TypeError("sorting must be a string or None.")
+        if self.sorting not in ("pca", "norm-mean", "norm-orthant", "sum", "popcount", None):
+            raise ValueError("Unknown sorting strategy.")
+        if self.group_merging is not None:
+            if not isinstance(self.group_merging, str):
+                raise TypeError("group_merging must be a string or None.")
+            if self.group_merging not in ("density", "distance") and self.group_merging.lower() != "none":
+                raise ValueError("group_merging must be 'density', 'distance' or None.")
+        if not isinstance(self.radius, numbers.Real):
+            raise TypeError("radius must be a number.")
+        if not np.isfinite(self.radius) or self.radius <= 0:
+            raise ValueError("radius must be finite and positive.")
+        self.minPts_ = self._check_min_pts(self.minPts)
+        self.metric_ = self.metric.lower()
+        self.mergeScale_ = self.mergeScale
+
+    def _select_backend(self):
+        """Select extensions at fit time, including after set_params or clone."""
         import platform
-        
-        if self.__enable_cython__:
+        from . import __enable_cython__
+
+        windows = platform.system() == "Windows"
+        self.__enable_cython__ = __enable_cython__
+        if __enable_cython__:
             try:
                 try:
                     from .aggregate_ed_cm import general_aggregate, pca_aggregate, lm_aggregate
-                    
                 except ModuleNotFoundError:
                     from .aggregate_ed_c import general_aggregate, pca_aggregate, lm_aggregate
-                
-                self.__enable_aggregate_cython__ = True
-
-                
-                
-                if platform.system() == 'Windows':
+            except (ModuleNotFoundError, ValueError):
+                from .aggregate_ed import general_aggregate, pca_aggregate, lm_aggregate
+                warnings.warn("This CLASSIX installation is not using Cython for aggregation.")
+            try:
+                if windows:
                     from .merge_ed_cm_win import density_merge, distance_merge, distance_merge_mtg
                 else:
                     from .merge_ed_cm import density_merge, distance_merge, distance_merge_mtg
-
             except (ModuleNotFoundError, ValueError):
-                if not self.__enable_aggregate_cython__:
-                    from .aggregate_ed import general_aggregate, pca_aggregate, lm_aggregate
-                
                 from .merge_ed import density_merge, distance_merge, distance_merge_mtg
-                warnings.warn("This CLASSIX installation is not using Cython.")
-
+                warnings.warn("This CLASSIX installation is not using Cython for merging.")
         else:
             from .aggregate_ed import general_aggregate, pca_aggregate, lm_aggregate
             from .merge_ed import density_merge, distance_merge, distance_merge_mtg
             warnings.warn("This run of CLASSIX is not using Cython.")
 
-        
-        if platform.system() == 'Windows':
-            if sorting == 'pca':
-                self._aggregate = pca_aggregate
-            else:
-                self._aggregate = general_aggregate
+        if windows:
+            self._aggregate = pca_aggregate if self.sorting == "pca" else general_aggregate
         else:
             self._aggregate = lm_aggregate
-        self._general_aggregate = general_aggregate
         self._lm_aggregate = lm_aggregate
-
         self._density_merge = density_merge
-        
-        if self.__mergeTinyGroups:
-            self._distance_merge = distance_merge
-        else:
-            self._distance_merge = distance_merge_mtg
+        self._distance_merge = distance_merge if self.mergeTinyGroups else distance_merge_mtg
 
-            
-    def fit(self, data):
-        """Fit CLASSIX to data.
-        
+    def _reset_fit_state(self):
+        """Discard caches that may belong to a different metric or dataset."""
+        self._invalidate_label_dependent_cache()
+        for name in (
+            "__fit__", "labels_", "_index_data", "grp_centers", "group_sizes_",
+            "connected_pairs_", "merge_groups_", "Adj_", "old_cluster_count_",
+            "_base_group_labels_", "_base_group_adjacency_", "_base_distance_args",
+            "_group_cluster_labels_", "group_outliers_", "clean_index_", "t4_minPts_",
+            "t5_finalize", "x_pca", "s_pca", "_s", "_V",
+        ):
+            self.__dict__.pop(name, None)
+
+    def _validate_input(self, X, *, reset, allow_1d):
+        # The historical unsupervised API treats a vector as a single feature.
+        if allow_1d and not sparse.issparse(X) and not isinstance(X, pd.DataFrame):
+            if isinstance(X, (list, tuple)):
+                X = np.asarray(X)
+            if getattr(X, "ndim", None) == 1:
+                X = np.asarray(X).reshape(-1, 1)
+        return validate_data(self, X, reset=reset, dtype=np.float64)
+
+    def fit(self, X=None, y=None, *, data=None):
+        """Fit CLASSIX and return this estimator.
+
         Parameters
         ----------
-        data : array-like of shape (n_samples, n_features) or (n_samples,)
-            Training data. One-dimensional input is reshaped to
-            ``(n_samples, 1)``.
+        X : array-like of shape (n_samples, n_features)
+            Training data. With no target, a vector denotes one feature.
+        y : ignored, default=None
+            Accepted for compatibility with scikit-learn pipelines.
+        data : array-like, optional
+            Historical keyword alias for X.
 
         Returns
         -------
         self : CLASSIX
             Fitted estimator.
-
         """
-        if isinstance(data, pd.core.frame.DataFrame):
-            self._index_data = data.index
-            
-        if not isinstance(data, np.ndarray):
-            data = np.array(data)
-            if len(data.shape) == 1:
-                data = data.reshape(-1,1)
-
-        self.t1_prepare = time()        
-        if data.dtype !=  'float64':
-            data = data.astype('float64')
-        
+        X = _resolve_input(X, data)
+        self._reset_fit_state()
+        self._check_parameters()
+        data = self._validate_input(X, reset=True, allow_1d=y is None)
+        if isinstance(X, pd.DataFrame):
+            self._index_data = X.index
+        self._select_backend()
+        if self.verbose:
+            print(self)
+        self.t1_prepare = time()
         # preprocessing phase
         aggregation_sorting = self.sorting
         aggregate = self._aggregate
-        if self.metric == 'euclidean':
+        if self.metric_ == 'euclidean':
             if self.sorting == "norm-mean":
                 self.mu_ = data.mean(axis=0)
                 data = data - self.mu_
@@ -590,7 +670,7 @@ class CLASSIX:
                 self.mu_, self.dataScale_ = 0, 1 # no preprocessing
                 data = (data - self.mu_) / self.dataScale_
 
-        elif self.metric == 'manhattan':
+        elif self.metric_ == 'manhattan':
             # Manhattan-specific preprocessing: shift to the non-negative
             # orthant and normalize by the median feature sum.
             self.mu_ = data.min(0)
@@ -598,11 +678,13 @@ class CLASSIX:
             sort_vals = np.sum(data, axis=1)
             mext = np.median(sort_vals) or 1.0
             data /= mext
-            dataScale_ = mext
             self.dataScale_ = mext
             sort_vals /= mext
             
-        elif self.metric == 'tanimoto':
+        elif self.metric_ == 'tanimoto':
+            # The compiled Tanimoto implementation requires a writable buffer.
+            if not data.flags.writeable:
+                data = data.copy()
             # Tanimoto data should already be non-negative; keep placeholders
             # so downstream preprocessing-related attributes are available.
             self.mu_ = np.zeros(data.shape[1])
@@ -612,7 +694,7 @@ class CLASSIX:
         self.t2_aggregate = time()
         # aggregation
         
-        if self.metric == 'euclidean':
+        if self.metric_ == 'euclidean':
             self.groups_, self.splist_, self.nrDistComp_, self.ind, sort_vals, data, self.__half_nrm2 = aggregate(
                                                                                     data=data,
                                                                                     sorting=aggregation_sorting,
@@ -622,7 +704,7 @@ class CLASSIX:
             if self.__half_nrm2 is None: # the self.aggregate will return None if certain strategy is applied.
                 self.__half_nrm2 = np.einsum('ij,ij->i', data, data) * 0.5
 
-        elif self.metric == 'tanimoto':
+        elif self.metric_ == 'tanimoto':
             # Tanimoto aggregation.
             try:
                 if self.__enable_cython__:
@@ -642,7 +724,7 @@ class CLASSIX:
             data = agg_res['data_sorted']
             self.group_sizes_ = agg_res['group_sizes']
 
-        elif self.metric == 'manhattan':
+        elif self.metric_ == 'manhattan':
             # Manhattan aggregation.
             try:
                 if self.__enable_cython__:
@@ -674,8 +756,10 @@ class CLASSIX:
         if self.group_merging is None or self.group_merging.lower() == 'none':
             self.inverse_ind = _inverse_permutation(self.ind)
             self.labels_ = self._fit_agg_labels_[self.inverse_ind]
+            starts = self.splist_[:, 0] if self.splist_.ndim == 2 else self.splist_
+            self.sp_data_pts = data[starts]
         else:
-            if self.metric == 'euclidean':
+            if self.metric_ == 'euclidean':
                 self.labels_ = self.merging(
                     data=data,
                     agg_labels=self.groups_, 
@@ -683,18 +767,21 @@ class CLASSIX:
                     ind=self.ind, sort_vals=sort_vals, 
                     radius=self.radius, 
                     method=self.group_merging, 
-                    minPts=self.minPts
+                    minPts=self.minPts_
                 ) 
                 
-                if self.__verbose:
+                if self.verbose:
                     print(f"Euclidean merging completed: {len(np.unique(self.labels_))} clusters")
 
                 self.sp_data_pts = data[self.splist_[:, 0].astype(int),:]
                 self._update_minpts_base_state()
                 
-            elif self.metric == 'manhattan':
+            elif self.metric_ == 'manhattan':
                 try:
-                    from .merge_md_cm import merge_manhattan
+                    if self.__enable_cython__:
+                        from .merge_md_cm import merge_manhattan
+                    else:
+                        from .merge_md import merge_manhattan
                 except (ModuleNotFoundError, ImportError):
                     from .merge_md import merge_manhattan
                     warnings.warn("merge_md module is required for manhattan metric, roll back to Python version.")
@@ -706,8 +793,8 @@ class CLASSIX:
                     agg_labels_sp=np.arange(len(self.splist_)),
                     radius=self.radius,
                     mergeScale=self.mergeScale_,
-                    minPts=self.minPts,
-                    mergeTinyGroups=self.__mergeTinyGroups
+                    minPts=self.minPts_,
+                    mergeTinyGroups=self.mergeTinyGroups
                 )
                 
                 group2cluster = merge_result['group_cluster_labels']
@@ -717,15 +804,18 @@ class CLASSIX:
                 self.labels_ = labels_sorted[self.inverse_ind]
                 self.Adj = merge_result['Adj']
                 
-                if self.__verbose:
+                if self.verbose:
                     print(f"Manhattan merging completed: {len(np.unique(self.labels_))} clusters")
 
                 self.sp_data_pts = data[self.splist_,:]
                 self._update_minpts_base_state()
 
-            elif self.metric == 'tanimoto':
+            elif self.metric_ == 'tanimoto':
                 try:
-                    from .merge_td_cm import merge_tanimoto
+                    if self.__enable_cython__:
+                        from .merge_td_cm import merge_tanimoto
+                    else:
+                        from .merge_td import merge_tanimoto
                 except (ModuleNotFoundError, ImportError):
                     from .merge_td import merge_tanimoto
                     warnings.warn("merge_td module is required for tanimoto metric, roll back to Python version.")
@@ -737,8 +827,8 @@ class CLASSIX:
                     agg_labels_sp=np.arange(len(self.splist_)),
                     radius=self.radius,
                     mergeScale=self.mergeScale_,
-                    minPts=self.minPts,
-                    mergeTinyGroups=self.__mergeTinyGroups
+                    minPts=self.minPts_,
+                    mergeTinyGroups=self.mergeTinyGroups
                 )
 
                 # same with manhattan distance
@@ -748,7 +838,7 @@ class CLASSIX:
                 self.inverse_ind = _inverse_permutation(self.ind)
                 self.labels_ = labels_sorted[self.inverse_ind]
                 self.Adj = merge_result['Adj']
-                if self.__verbose:
+                if self.verbose:
                     print(f"Tanimoto merging completed: {len(np.unique(self.labels_))} clusters")
 
                 self.sp_data_pts = data[self.splist_,:]
@@ -759,28 +849,11 @@ class CLASSIX:
         self.__fit__ = True
         return self
 
+    def fit_transform(self, X=None, y=None, *, data=None):
+        """Fit and return cluster labels (historical alias for fit_predict)."""
+        return self.fit_predict(_resolve_input(X, data), y)
 
-
-    def fit_transform(self, data):
-        """Fit CLASSIX and return cluster labels.
-        
-        Parameters
-        ----------
-        data : array-like of shape (n_samples, n_features) or (n_samples,)
-            Training data.
-        
-        Returns
-        -------
-        labels : ndarray of shape (n_samples,)
-            Cluster label assigned to each sample.
-            
-        """
-        
-        return self.fit(data).labels_
-
-    
-        
-    def predict(self, data): # This method only consistent when the clustering is well-separated / correctly clustered
+    def predict(self, X=None, *, data=None):
         """Predict cluster labels for new samples.
 
         New samples are assigned to the cluster of the nearest fitted group
@@ -789,8 +862,10 @@ class CLASSIX:
         
         Parameters
         ----------
-        data : array-like of shape (n_samples, n_features) or (n_features,)
-            Samples to assign.
+        X : array-like of shape (n_samples, n_features)
+            Samples to assign. For one fitted feature a vector is also accepted.
+        data : array-like, optional
+            Historical keyword alias for X.
     
         Returns
         -------
@@ -802,41 +877,21 @@ class CLASSIX:
         NotFittedError
             If the estimator has not been fitted.
         """
-        if not hasattr(self, '__fit__'):
-            raise NotFittedError("Please use .fit() method first.")
-        
-        # Lazy build label_change mapping (group id -> cluster label)
-        if not hasattr(self, 'label_change'):
-            if not hasattr(self, 'inverse_ind'):
-                self.inverse_ind = _inverse_permutation(self.ind)
-            self.label_change = dict(zip(self._fit_agg_labels_[self.inverse_ind], self.labels_))
-        
-        data = np.asarray(data)
-        if data.ndim == 1:
-            data = data.reshape(-1, 1)
-        if data.dtype != 'float64':
-            data = data.astype('float64')
-        
+        check_is_fitted(self)
+        data = self._validate_input(_resolve_input(X, data), reset=False,
+                                    allow_1d=self.n_features_in_ == 1)
+        # Older callers may discard this public index between predictions.
+        if not hasattr(self, "inverse_ind"):
+            self.inverse_ind = _inverse_permutation(self.ind)
         n_new = data.shape[0]
         
         # Preprocess new data according to the fitted metric
-        if self.metric == 'euclidean':
+        if self.metric_ in ("euclidean", "manhattan"):
             processed_data = self.preprocessing(data)
-            # Euclidean splist_ is 2D, use first column
-            group_centers = self.sp_data_pts  # precomputed during fit
-            distance_metric = "euclidean"
-        
-        elif self.metric == 'manhattan':
-            if data.shape[1] != self.sp_data_pts.shape[1]:
-                raise ValueError("New data must have the same number of features.")
-            # Use the same fitted transform as the group representatives.
-            processed_data = self.preprocessing(data)
-            
-            # splist_ is 1D for manhattan
             group_centers = self.sp_data_pts
-            distance_metric = "cityblock"
+            distance_metric = "euclidean" if self.metric_ == "euclidean" else "cityblock"
         
-        elif self.metric == 'tanimoto':
+        elif self.metric_ == 'tanimoto':
             # No preprocessing for tanimoto
             processed_data = data
             
@@ -853,9 +908,9 @@ class CLASSIX:
             nearest_group_idx = np.argmin(dists, axis=0)
         
         else:
-            raise ValueError(f"Unsupported metric: {self.metric}")
+            raise ValueError(f"Unsupported metric: {self.metric_}")
         
-        if self.metric != 'tanimoto':
+        if self.metric_ != 'tanimoto':
             # Bound the distance matrix size by comparing queries in blocks.
             # Group order is unchanged, including the first match on ties.
             nearest_group_idx = np.empty(n_new, dtype=np.intp)
@@ -866,35 +921,10 @@ class CLASSIX:
                 nearest_group_idx[start:start + rows] = np.argmin(dists, axis=1)
                 del dists
 
-        if n_new >= len(self.splist_):
-            starts = self.splist_[:, 0] if self.splist_.ndim == 2 else self.splist_
-            by_group = np.fromiter(
-                (self.label_change.get(self.groups_[p], -1) for p in starts),
-                dtype=int, count=len(starts),
-            )
-            return by_group[nearest_group_idx]
+        # Map representatives in sorted order back to the original sample labels.
+        starts = self.splist_[:, 0] if self.splist_.ndim == 2 else self.splist_
+        return self.labels_[self.ind[starts[nearest_group_idx]]]
 
-        # Map nearest group index to its aggregation group label, then to cluster label
-        labels = np.empty(n_new, dtype=int)
-        for i in range(n_new):
-            group_idx = nearest_group_idx[i]
-            
-            # Unified way to get starting point position in sorted data
-            if self.splist_.ndim == 2:  # Euclidean case
-                sp_pos = self.splist_[group_idx, 0]
-            else:  # Manhattan / Tanimoto case (1D)
-                sp_pos = self.splist_[group_idx]
-            
-            # Aggregation group label at the starting point
-            agg_group_label = self.groups_[sp_pos]
-            
-            # Map to final cluster label
-            labels[i] = self.label_change.get(agg_group_label, -1)  # -1 if not found (rare)
-        
-        return labels
-        
-    
-    
     def merging(self, data, agg_labels, splist, ind, sort_vals, radius=0.5, method="distance", minPts=1):
         """Merge aggregation groups into final clusters.
 
@@ -938,14 +968,12 @@ class CLASSIX:
             self.merge_groups, self.connected_pairs_ = self._density_merge(data, np.int64(splist), 
                                                                              radius, sort_vals=sort_vals, 
                                                                              half_nrm2=self.__half_nrm2)
-            # Assign components in their original order, then expand once.
-            maxid = np.max(agg_labels) + 1
-            mapping = np.arange(maxid, dtype=agg_labels.dtype)
-            for sublabels in self.merge_groups:
-                mapping[sublabels] = maxid
-                maxid += 1
-            labels = mapping[agg_labels]
-
+            # Use contiguous cluster IDs for both fit and minPtsChange.
+            # Reserve an unused label while small clusters are reassigned.
+            self._base_group_labels_ = self._compute_density_base_labels()
+            labels = self._base_group_labels_[agg_labels]
+            maxid = len(splist)
+            SIZE_NOISE_LABELS = 0
             self.old_cluster_count = collections.Counter(labels)
             
             self.t4_minPts = time()
@@ -971,7 +999,7 @@ class CLASSIX:
                     unique_agln = np.unique(agln)
                     splist_clean = splist[unique_agln]
 
-                    if self.__post_alloc:
+                    if self.post_alloc:
                         for nsp in self.group_outliers_:
                             alloc_class = np.argmin(
                                 np.linalg.norm(data[splist_clean[:, 0].astype(int)] - data[int(splist[nsp, 0])], axis=1, ord=2)
@@ -981,8 +1009,8 @@ class CLASSIX:
                     else:
                         labels[np.isin(agg_labels, self.group_outliers_)] = -1
 
-            # remove noise cluster, avoid connecting two separate to a single cluster
-            # the label with the maxid is label marked noises
+            if SIZE_NOISE_LABELS:
+                labels = self._renumber_labels(labels)
 
             self.t4_minPts = time() - self.t4_minPts
             
@@ -1003,7 +1031,7 @@ class CLASSIX:
         self.inverse_ind = _inverse_permutation(ind)
         labels = labels[self.inverse_ind]
         
-        if self.__verbose == 1:
+        if self.verbose == 1:
             nr_old_clust_count = len(self.old_cluster_count)
             print("""CLASSIX aggregated the {datalen} data points into {num_group} groups. """.format(datalen=len(data), num_group=splist.shape[0]))
             print("""In total, {dist:.0f} distances were computed ({avg:.1f} per data point). """.format(dist=self.nrDistComp_, avg=self.nrDistComp_/len(data)))
@@ -1015,11 +1043,11 @@ class CLASSIX:
             else:
                 print("The clusters have the following sizes:")
                 
-            self.pprint_format(self.old_cluster_count, truncate=self.__truncate)
+            self.pprint_format(self.old_cluster_count, truncate=self.short_log_form)
 
-            if self.minPts > 1 and SIZE_NOISE_LABELS > 0:
+            if self.minPts_ > 1 and SIZE_NOISE_LABELS > 0:
                 print("As minPts is {minPts}, the number of clusters has been reduced to {r}.".format(
-                    minPts=self.minPts, r=len(np.unique(labels))
+                    minPts=self.minPts_, r=len(np.unique(labels))
                 ))
                 
             print("Use the verbose=0 parameter to suppress this info.\nUse the .explain() method to explain the clustering.")
@@ -1048,7 +1076,7 @@ class CLASSIX:
         """Compute distances to centers from start onward, in group order."""
         centers = self.sp_data_pts
         xi = centers[group_id]
-        if self.metric == 'tanimoto':
+        if self.metric_ == 'tanimoto':
             # Keep the original full matmul and its reduction order.
             if row_sums is None:
                 row_sums = np.sum(centers, axis=1)
@@ -1056,8 +1084,8 @@ class CLASSIX:
             denom = row_sums + np.sum(xi) - ips
             return (1 - ips / np.where(denom == 0, 1e-15, denom))[start:]
 
-        if self.metric not in ('euclidean', 'manhattan'):
-            raise ValueError(f"Unsupported metric: {self.metric}")
+        if self.metric_ not in ('euclidean', 'manhattan'):
+            raise ValueError(f"Unsupported metric: {self.metric_}")
 
         # Keep each temporary difference matrix near or below 512 KiB.
         rows = max(1, 65536 // max(1, centers.shape[1]))
@@ -1065,7 +1093,7 @@ class CLASSIX:
         result = np.empty(len(subset), dtype=centers.dtype)
         for offset in range(0, len(subset), rows):
             diff = subset[offset:offset + rows] - xi
-            if self.metric == 'euclidean':
+            if self.metric_ == 'euclidean':
                 result[offset:offset + rows] = np.linalg.norm(diff, axis=1, ord=2)
             else:
                 result[offset:offset + rows] = np.sum(np.abs(diff), axis=1)
@@ -1079,23 +1107,23 @@ class CLASSIX:
         components = _Components(n_groups)
         group_sizes = self._group_sizes_for_minpts()
         active = np.ones(n_groups, dtype=bool)
-        if not self.__mergeTinyGroups and minPts is not None:
+        if not self.mergeTinyGroups and minPts is not None:
             active = group_sizes >= minPts
 
         adjacency = None
-        if self.metric in ('manhattan', 'tanimoto'):
+        if self.metric_ in ('manhattan', 'tanimoto'):
             adjacency = np.zeros((n_groups, n_groups), dtype=np.int8)
 
         if merge_radius is None:
             merge_radius = self.mergeScale_ * self.radius
-        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric == 'tanimoto' else None
+        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric_ == 'tanimoto' else None
         for i in range(n_groups):
             if not active[i]:
                 continue
 
             dists = self._distance_to_group_centers(i, start=i, row_sums=row_sums)
             inds = i + np.flatnonzero(dists <= merge_radius)
-            if not self.__mergeTinyGroups:
+            if not self.mergeTinyGroups:
                 inds = inds[active[inds]]
             if inds.size == 0:
                 continue
@@ -1118,7 +1146,7 @@ class CLASSIX:
             component = np.asarray(component, dtype=int)
             labels[component] = next_label
             next_label += 1
-        return labels
+        return self._renumber_labels(labels)
 
 
     def _update_minpts_base_state(self):
@@ -1127,13 +1155,14 @@ class CLASSIX:
             self._base_group_labels_ = np.arange(self.splist_.shape[0])
             self._base_group_adjacency_ = None
         elif self.group_merging == 'density':
-            self._base_group_labels_ = self._compute_density_base_labels()
+            if "_base_group_labels_" not in self.__dict__:
+                self._base_group_labels_ = self._compute_density_base_labels()
             self._base_group_adjacency_ = None
         else:
             self.__dict__.pop('_base_group_labels_', None)
             self.__dict__.pop('_base_group_adjacency_', None)
             self._base_distance_args = (
-                None if self.__mergeTinyGroups else self.minPts,
+                None if self.mergeTinyGroups else self.minPts_,
                 self.mergeScale_ * self.radius,
             )
 
@@ -1153,8 +1182,8 @@ class CLASSIX:
         return adjacency
 
 
-    def _apply_minpts_to_groups(self, base_group_labels, minPts, base_adjacency=None, allow_noise=False,
-                                renumber=True):
+    def _apply_minpts_to_groups(self, base_group_labels, minPts, base_adjacency=None,
+                                allow_noise=False):
         """Apply the minPts reassignment phase to pre-merged group labels."""
         group_sizes = self._group_sizes_for_minpts()
         base_group_labels = np.asarray(base_group_labels, dtype=int)
@@ -1174,8 +1203,7 @@ class CLASSIX:
         self.clean_index_ = np.ones(len(self.groups_), dtype=bool)
 
         if size_noise_labels == 0:
-            if renumber:
-                final_group_labels = self._renumber_labels(final_group_labels)
+            final_group_labels = self._renumber_labels(final_group_labels)
             return final_group_labels, old_cluster_count, 0, adjacency
 
         if size_noise_labels == len(old_cluster_count):
@@ -1184,8 +1212,7 @@ class CLASSIX:
                 "the clustering before minPts reassignment.",
                 DeprecationWarning
             )
-            if renumber:
-                final_group_labels = self._renumber_labels(final_group_labels)
+            final_group_labels = self._renumber_labels(final_group_labels)
             return final_group_labels, old_cluster_count, size_noise_labels, adjacency
 
         small_group_mask = np.isin(base_group_labels, small_clusters)
@@ -1194,13 +1221,12 @@ class CLASSIX:
 
         if allow_noise:
             final_group_labels[small_group_mask] = -1
-            if renumber:
-                final_group_labels = self._renumber_labels(final_group_labels)
+            final_group_labels = self._renumber_labels(final_group_labels)
             return final_group_labels, old_cluster_count, size_noise_labels, adjacency
 
         # Index candidates in ascending order to preserve stable tie breaking.
         valid = np.flatnonzero(~small_group_mask)
-        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric == 'tanimoto' else None
+        row_sums = np.sum(self.sp_data_pts, axis=1) if self.metric_ == 'tanimoto' else None
         for group_id in self.group_outliers_:
             dists = self._distance_to_group_centers(group_id, row_sums=row_sums)[valid]
             best = np.argmin(dists)
@@ -1212,8 +1238,7 @@ class CLASSIX:
                 adjacency[group_id, nearest_group_id] = 2
                 adjacency[nearest_group_id, group_id] = 2
 
-        if renumber:
-            final_group_labels = self._renumber_labels(final_group_labels)
+        final_group_labels = self._renumber_labels(final_group_labels)
         return final_group_labels, old_cluster_count, size_noise_labels, adjacency
 
 
@@ -1223,11 +1248,17 @@ class CLASSIX:
         return labels_sorted[self.inverse_ind]
 
 
+    @cached_property
+    def label_change(self):
+        """Map each aggregation group to its current cluster for explanations."""
+        check_is_fitted(self)
+        starts = self.splist_[:, 0] if self.splist_.ndim == 2 else self.splist_
+        return dict(zip(self._fit_agg_labels_[starts], self.labels_[self.ind[starts]]))
+
     def _invalidate_label_dependent_cache(self):
         """Remove cached values that depend on the current cluster labels."""
         for attr in ('label_change', 'sp_info', 'sp_to_c_info', 'centers', 'connected_paths'):
-            if hasattr(self, attr):
-                delattr(self, attr)
+            self.__dict__.pop(attr, None)
 
 
     def minPtsChange(self, minPts):
@@ -1261,7 +1292,8 @@ class CLASSIX:
         if not hasattr(self, '__fit__'):
             raise NotFittedError("Please use .fit() method first.")
 
-        self.minPts = minPts
+        self.minPts_ = self._check_min_pts(minPts)
+        self.minPts = self.minPts_
         self.t4_minPts = time()
         if not hasattr(self, "inverse_ind"):
             self.inverse_ind = _inverse_permutation(self.ind)
@@ -1277,25 +1309,22 @@ class CLASSIX:
             if base_group_labels is None:
                 base_group_labels = self._compute_density_base_labels()
             base_adjacency = None
-            allow_noise = not self.__post_alloc
-            renumber = False
+            allow_noise = not self.post_alloc
         else:
-            if self.__mergeTinyGroups:
+            if self.mergeTinyGroups:
                 base_group_labels = self._base_group_labels_
                 base_adjacency = self._base_group_adjacency_
             else:
                 base_group_labels, base_adjacency = self._compute_distance_base_labels(
-                    minPts=self.minPts
+                    minPts=self.minPts_
                 )
             allow_noise = False
-            renumber = True
 
         group_labels, self.old_cluster_count, _, adjacency = self._apply_minpts_to_groups(
             base_group_labels=base_group_labels,
-            minPts=self.minPts,
+            minPts=self.minPts_,
             base_adjacency=base_adjacency,
             allow_noise=allow_noise,
-            renumber=renumber,
         )
         self._group_cluster_labels_ = group_labels
         self.labels_ = self._labels_from_group_labels(group_labels)
@@ -1518,8 +1547,6 @@ class CLASSIX:
         if hasattr(self, '__fit__'):
             groups_ = np.array(self.groups_)
             groups_ = groups_[self.inverse_ind]
-            if not hasattr(self, 'label_change'):
-                self.label_change = dict(zip(groups_, self.labels_)) # how object change group to cluster.
         else:
             raise NotFittedError("Please use .fit() method first.")
 
@@ -1565,7 +1592,7 @@ class CLASSIX:
 
             
             print("CLASSIX clustered {length:.0f} data points with {dim:.0f} features.\n".format(length=data_size, dim=feat_dim) + 
-                "The radius parameter was set to {tol:.2f} and minPts was set to {minPts:.0f}.\n".format(tol=self.radius, minPts=self.minPts) +
+                "The radius parameter was set to {tol:.2f} and minPts was set to {minPts:.0f}.\n".format(tol=self.radius, minPts=self.minPts_) +
                 "As the provided data was auto-scaled by a factor of 1/{scl:.2f},\npoints within a radius R={tol:.2f}*{scl:.2f}={tolscl:.2f} were grouped together.\n".format(scl=self.dataScale_, tol=self.radius, tolscl=self.dataScale_*self.radius) + 
                 "In total, {dist:.0f} distances were computed ({avg:.1f} per data point).\n".format(dist=self.nrDistComp_, avg=self.nrDistComp_/data_size) + 
                 "This resulted in {groups:.0f} groups, each with a unique group center.\n".format(groups=self.splist_.shape[0]) + 
@@ -1713,7 +1740,7 @@ class CLASSIX:
                         ax.axis('off') # the axis here may not be consistent, so hide.
                     
                     ax.set_title("""{num_clusters:.0f} clusters (radius={tol:.2f}, minPts={minPts:.0f})""".format(
-                        num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts))
+                        num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts_))
                     
                     ax.spines['right'].set_color('none')
                     ax.spines['top'].set_color('none')
@@ -1825,8 +1852,8 @@ class CLASSIX:
                 if agg_label1 == agg_label2: # when ind1 & ind2 are in the same group
                     connected_paths = [agg_label1]
                 else:
-                    if self.metric in ('manhattan', 'tanimoto') and hasattr(self, 'Adj'):
-                        if self.metric == 'manhattan':
+                    if self.metric_ in ('manhattan', 'tanimoto') and hasattr(self, 'Adj'):
+                        if self.metric_ == 'manhattan':
                             from .merge_md import bfs_shortest_path
                         else:
                             from .merge_td import bfs_shortest_path
@@ -2050,7 +2077,7 @@ class CLASSIX:
 
                     ax.set_aspect('equal', adjustable='datalim')
                     ax.set_title("""{num_clusters:.0f} clusters (radius={tol:.2f}, minPts={minPts:.0f})""".format(
-                        num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts))
+                        num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts_))
                     
                     ax.spines['right'].set_color('none')
                     ax.spines['top'].set_color('none')
@@ -2263,7 +2290,7 @@ class CLASSIX:
 
         plt.axis('equal')
         plt.title("""{num_clusters:.0f} clusters (radius={tol:.2f}, minPts={minPts:.0f})""".format(
-                                             num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts))
+                                             num_clusters=len(np.unique(self.labels_)),tol=self.radius, minPts=self.minPts_))
 
         if axis:
             plt.axis('on')
@@ -2563,7 +2590,7 @@ class CLASSIX:
     def groupCenters_(self):
         """ndarray of shape (n_groups,): Original indices of group centers."""
         if hasattr(self, '__fit__'):
-            return self._gcIndices(np.arange(self.splist_.shape[0]))
+            return self.gcIndices(np.arange(self.splist_.shape[0]))
         else:
             raise NotFittedError("Please use .fit() method first.")
             
@@ -2593,7 +2620,7 @@ class CLASSIX:
         indices : ndarray
             Original input row indices of the selected group starting points.
         """
-        return self._gcIndices(ids)
+        return np.frompyfunc(self.gc2ind, 1, 1)(ids)
 
 
         
@@ -2735,101 +2762,6 @@ class CLASSIX:
         """Return the estimator string representation."""
         _name = 'CLASSIX(radius={0.radius!r}, minPts={0.minPts!r}, group_merging={0.group_merging!r})'.format(self)
         return _name
-    
-    
-    
-    @property
-    def radius(self):
-        """float: Aggregation radius."""
-        return self._radius
-    
-    
-    
-    @radius.setter
-    def radius(self, value):
-        """Set the aggregation radius."""
-        if not isinstance(value, float) and not isinstance(value,int):
-            raise TypeError('Expected a float or int type')
-        if value <= 0:
-            raise ValueError(
-                "Please feed an correct value (>0) for tolerance.")
- 
-        self._radius = value
-    
-    
-        
-    @property
-    def sorting(self):
-        """str or None: Sorting strategy used during aggregation."""
-        return self._sorting
-    
-    
-    
-    @sorting.setter
-    def sorting(self, value):
-        """Set the sorting strategy."""
-        if not isinstance(value, str) and not isinstance(value, type(None)):
-            raise TypeError('Expected a string type')
-        if value not in ['pca', 'norm-mean', 'norm-orthant', 'sum', 'popcount'] and value != None:
-            raise ValueError(
-                "Please refer to an correct sorting way, namely 'pca', 'norm-mean' and 'norm-orthant'.")
-        self._sorting = value
-
-        
-    
-    @property
-    def group_merging(self):
-        """str or None: Strategy used to merge aggregation groups."""
-        return self._group_merging
-    
-    
-    
-    @group_merging.setter
-    def group_merging(self, value):
-        """Set the group-merging strategy."""
-        if not isinstance(value, str) and not isinstance(value, type(None)):
-            raise TypeError('Expected a string type or None.')
-        if value not in ['density', 
-                         'distance'
-                        ] and value is not None: # 'mst-distance', 'scc-distance', 'trivial-distance', 'trivial-density'
-            if value.lower()!='none':
-                raise ValueError(
-                "Please refer to an correct sorting way, namely 'density' and 'distance' or None."
-                ) # 'scc-distance' and 'mst-distance'
-        self._group_merging = value
-        
-
-    
-    @property
-    def minPts(self):
-        """int: Minimum valid cluster size."""
-        return self._minPts
-    
-    
-    
-    @minPts.setter
-    def minPts(self, value):
-        """Set the minimum valid cluster size."""
-        if isinstance(value, str):
-            raise TypeError('Expected a float or int type.')
-        
-        if isinstance(value, bool):
-            raise TypeError('Expected a float or int type.')
-        
-        if isinstance(value, dict):
-            raise TypeError('Expected a float or int type.')
-        
-        if hasattr(value, "__len__"):
-            raise TypeError('Expected a scalar.')
-        
-        if value < 0 or (0 < value & value < 1):
-            raise ValueError('Noise_mergeScale must be 0 or greater than 1.')
-        
-        self._minPts = int(round(value))
-    
-    
-
-
 
 
 def pairwise_distances(X):

@@ -2,7 +2,7 @@ import numpy as np
 import scipy.sparse as sparse
 from copy import deepcopy
 from collections import deque
-from spmv import spsubmatxvec
+from ._spmv import spsubmatxvec
 
 def merge_tanimoto(spdata, group_sizes, sort_vals_sp, agg_labels_sp, radius, mergeScale, minPts, mergeTinyGroups):
     """

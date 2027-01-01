@@ -1,6 +1,6 @@
 import numpy as np
 import scipy.sparse as sparse
-from spmv import spsubmatxvec  
+from ._spmv import spsubmatxvec
 
 def aggregate_tanimoto(data, radius):
     """Aggregate samples using Tanimoto distance.

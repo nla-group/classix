@@ -17,7 +17,8 @@ METADATA = f"Name: {PROJECT}\nVersion: {VERSION}\n".encode()
 
 def make_sdist(directory):
     files = ["setup.py", "pyproject.toml", "classix/spmv.cpp", "classix/_merge_ed.pxi",
-             "tools/check_wheel.py", "tools/check_release.py", "tests/test_euclidean_merge.py"]
+             "tools/check_wheel.py", "tools/check_release.py",
+             "tests/test_euclidean_merge.py", "tests/test_sklearn.py"]
     files.extend(f"classix/{name}.pyx" for name in CYTHON_MODULES)
     contents = dict.fromkeys(files, b"")
     contents["classix/__init__.py"] = f"__version__ = '{VERSION}'".encode()

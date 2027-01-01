@@ -38,6 +38,9 @@ verified files to [PyPI](https://pypi.org/project/classixclustering/).
 
 The source job builds one source distribution. All wheel builds use that
 archive. Ubuntu 24.04 tests the oldest and newest supported Python versions.
+Windows and macOS also build from the archive on Python 3.12. The installed
+wheel tests include scikit-learn's `check_estimator(CLASSIX())`, pipeline
+integration, parameter cloning and the historical CLASSIX calling conventions.
 Each release wheel must load eight Cython extensions and the C++ module
 `spmv`, cluster numerical data and pass the regression tests without skips.
 On Linux x86_64, macOS arm64 and Windows x64, the workflow tests the same
