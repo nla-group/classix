@@ -895,17 +895,20 @@ class CLASSIX(ClusterMixin, BaseEstimator):
             # No preprocessing for tanimoto
             processed_data = data
             
-            group_centers_dense = self.sp_data_pts
-            group_centers_sparse = sparse.csr_matrix(group_centers_dense)
-            new_data_sparse = sparse.csr_matrix(processed_data)
-            
-            ips_groups = group_centers_sparse.dot(new_data_sparse.T).toarray()
-            sum_groups = np.sum(group_centers_dense, axis=1, keepdims=True)
-            sum_new = np.sum(processed_data, axis=1, keepdims=True).T
-            denom = sum_groups + sum_new - ips_groups
-            tanimoto_sim = ips_groups / np.where(denom == 0, 1e-12, denom)  # Avoid division by zero
-            dists = 1 - tanimoto_sim
-            nearest_group_idx = np.argmin(dists, axis=0)
+            group_centers = self.sp_data_pts
+            centers_sparse = sparse.csr_matrix(group_centers)
+            sum_groups = np.sum(group_centers, axis=1, keepdims=True)
+            # Bound each dense group-by-query temporary as for cdist below.
+            # Keep all groups in each block so ties still use the first group.
+            rows = max(1, (8 * 1024**2) // (8 * max(1, len(group_centers))))
+            nearest_group_idx = np.empty(n_new, dtype=np.intp)
+            for start in range(0, n_new, rows):
+                block = processed_data[start:start + rows]
+                ips = centers_sparse.dot(sparse.csr_matrix(block).T).toarray()
+                denom = sum_groups + np.sum(block, axis=1) - ips
+                dists = 1 - ips / np.where(denom == 0, 1e-12, denom)
+                nearest_group_idx[start:start + rows] = np.argmin(dists, axis=0)
+                del ips, denom, dists
         
         else:
             raise ValueError(f"Unsupported metric: {self.metric_}")
