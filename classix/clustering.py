@@ -2885,8 +2885,21 @@ def calculate_cluster_centers(data, labels):
     """
     classes = np.unique(labels)
     centers = np.zeros((len(classes), data.shape[1]))
-    for c in classes:
-        centers[c] = np.mean(data[labels==c,:], axis=0)
+    if len(classes) < 32:
+        # For a few clusters, masks avoid the cost of sorting.
+        for c in classes:
+            centers[c] = np.mean(data[labels==c,:], axis=0)
+        return centers
+
+    # Group sample indices once instead of scanning all labels per cluster.
+    # A stable sort keeps each cluster's rows in their original order so
+    # np.mean retains the same floating-point summation behavior.
+    label_array = np.asarray(labels)
+    order = np.argsort(label_array, kind="stable")
+    ordered_labels = label_array[order]
+    boundaries = np.flatnonzero(ordered_labels[:-1] != ordered_labels[1:]) + 1
+    for c, indices in zip(classes, np.split(order, boundaries)):
+        centers[c] = np.mean(data[indices, :], axis=0)
     return centers
 
 
