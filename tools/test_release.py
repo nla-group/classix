@@ -15,14 +15,17 @@ PREFIX = f"{PROJECT}-{VERSION}"
 METADATA = f"Name: {PROJECT}\nVersion: {VERSION}\n".encode()
 
 
-def make_sdist(directory):
+def make_sdist(directory, *, omit=None):
     files = ["setup.py", "pyproject.toml", "classix/spmv.cpp", "classix/_merge_ed.pxi",
              "tools/check_wheel.py", "tools/check_release.py",
-             "tests/test_euclidean_merge.py", "tests/test_sklearn.py"]
+             "tests/test_cluster_centers.py", "tests/test_euclidean_merge.py",
+             "tests/test_sklearn.py"]
     files.extend(f"classix/{name}.pyx" for name in CYTHON_MODULES)
     contents = dict.fromkeys(files, b"")
     contents["classix/__init__.py"] = f"__version__ = '{VERSION}'".encode()
     contents["PKG-INFO"] = METADATA
+    if omit is not None:
+        del contents[omit]
     with tarfile.open(directory / f"{PREFIX}.tar.gz", "w:gz") as archive:
         for name, data in contents.items():
             entry = tarfile.TarInfo(f"{PREFIX}/{name}")
@@ -64,6 +67,11 @@ class ReleaseTests(unittest.TestCase):
     def test_stale_source(self):
         with self.assertRaisesRegex(ValueError, "Unexpected source"):
             check(self.directory, "0.0.1")
+
+    def test_missing_cluster_center_tests(self):
+        make_sdist(self.directory, omit="tests/test_cluster_centers.py")
+        with self.assertRaisesRegex(ValueError, "tests/test_cluster_centers"):
+            check(self.directory, VERSION, sdist_only=True)
 
     def test_missing_targets(self):
         make_wheel(self.directory, "cp314", "win_amd64")

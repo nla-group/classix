@@ -2644,6 +2644,12 @@ class CLASSIX(ClusterMixin, BaseEstimator):
 
 
     
+    def _check_center_data(self, data):
+        """Validate row count before indexing or returning cached centers."""
+        check_is_fitted(self)
+        if len(data) != len(self.ind):
+            raise ValueError("data must have the same number of rows as the fitted data.")
+
     def load_group_centers(self, data):
         """Return the mean center of each aggregation group.
 
@@ -2657,17 +2663,10 @@ class CLASSIX(ClusterMixin, BaseEstimator):
         centers : ndarray of shape (n_groups, n_features)
             Mean center of each aggregation group.
         """
-        
-        if not hasattr(self, '__fit__'):
-            raise NotFittedError("Please use .fit() method first.")
-            
+        self._check_center_data(data)
         if not hasattr(self, 'grp_centers'):
             self.grp_centers = calculate_cluster_centers(data[self.ind], self.groups_)
-            return self.grp_centers
-        else:
-            return self.grp_centers
-        
-        
+        return self.grp_centers
 
     def load_cluster_centers(self, data):
         """Return the mean center of each final cluster.
@@ -2682,17 +2681,10 @@ class CLASSIX(ClusterMixin, BaseEstimator):
         centers : ndarray of shape (n_clusters, n_features)
             Mean center of each final cluster.
         """
-            
-        if not hasattr(self, '__fit__'):
-            raise NotFittedError("Please use .fit() method first.")
-            
+        self._check_center_data(data)
         if not hasattr(self, 'centers'):
             self.centers = calculate_cluster_centers(data, self.labels_)
-            return self.centers
-        else:
-            return self.centers
-        
-        
+        return self.centers
 
     def outlier_filter(self, min_samples=None, min_samples_rate=0.1): # percent
         """Return labels of clusters smaller than a size threshold.
@@ -2882,21 +2874,33 @@ def calculate_cluster_centers(data, labels):
     -------
     centers : ndarray of shape (n_clusters, n_features)
         Mean feature vector for each cluster.
+
+    Raises
+    ------
+    ValueError
+        If labels is not one-dimensional or does not contain one label per row.
     """
+    labels = np.asarray(labels)
+    if labels.ndim != 1:
+        raise ValueError("labels must be one-dimensional.")
+    if len(labels) != data.shape[0]:
+        raise ValueError(
+            f"Expected one label per row, got {len(labels)} labels for {data.shape[0]} rows."
+        )
+
     classes = np.unique(labels)
     centers = np.zeros((len(classes), data.shape[1]))
     if len(classes) < 32:
         # For a few clusters, masks avoid the cost of sorting.
         for c in classes:
-            centers[c] = np.mean(data[labels==c,:], axis=0)
+            centers[c] = np.mean(data[labels == c, :], axis=0)
         return centers
 
     # Group sample indices once instead of scanning all labels per cluster.
     # A stable sort keeps each cluster's rows in their original order so
     # np.mean retains the same floating-point summation behavior.
-    label_array = np.asarray(labels)
-    order = np.argsort(label_array, kind="stable")
-    ordered_labels = label_array[order]
+    order = np.argsort(labels, kind="stable")
+    ordered_labels = labels[order]
     boundaries = np.flatnonzero(ordered_labels[:-1] != ordered_labels[1:]) + 1
     for c, indices in zip(classes, np.split(order, boundaries)):
         centers[c] = np.mean(data[indices, :], axis=0)

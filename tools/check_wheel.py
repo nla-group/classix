@@ -71,7 +71,6 @@ if __name__ == "__main__":
     check_installation()
     check_numerics()
     sys.exit(pytest.main(
-        ["-q", "--import-mode=importlib", "tests/test_euclidean_merge.py",
-         "tests/test_sklearn.py"],
+        ["-q", "--import-mode=importlib", "tests"],
         plugins=[NoSkips()],
     ))

@@ -48,7 +48,7 @@ jobs:
         env:
           SCIPY_ARRAY_API: "1"
         run: |
-          python -m pytest --cov=classix --cov-report=xml:coverage.xml unittests.py tests/test_sklearn.py
+          python -m pytest --cov=classix --cov-report=xml:coverage.xml unittests.py tests
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
