@@ -8,7 +8,7 @@ from classix import CLASSIX
 def test_tanimoto_predict_across_blocks():
     """Match a full comparison, including ties and a short final block."""
     data = np.eye(64)
-    model = CLASSIX(metric="tanimoto", radius=0.5, group_merging=None, verbose=0)
+    model = CLASSIX(metric="tanimoto", radius=0.5, group_merging="distance", verbose=0)
     model.fit(data)
     # Disjoint features give 64 representatives. Zero and all-ones
     # queries tie across all groups and must select the first one.
