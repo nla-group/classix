@@ -83,13 +83,19 @@ samples and applies the same scaling to new samples before prediction.
 
 .. code-block:: python
 
+   from classix import CLASSIX
+   from sklearn.datasets import make_blobs
    from sklearn.pipeline import make_pipeline
    from sklearn.preprocessing import StandardScaler
 
+   X, _ = make_blobs(n_samples=1000, centers=3, random_state=1)
    pipeline = make_pipeline(StandardScaler(), CLASSIX(verbose=0))
    pipeline.set_params(classix__radius=0.4)
    labels = pipeline.fit_predict(X[:800])
    new_labels = pipeline.predict(X[800:])
+
+Continue with :doc:`sklearn` to explain a scaled training sample and
+use ``GridSearchCV`` with a held-out test set and reference labels.
 
 Since version 1.6.0, CLASSIX accepts an optional target ``y`` and ignores it
 during clustering. Parameter validation takes place in ``fit``, including after

@@ -6,8 +6,11 @@ why its sorting-based design is useful. The examples are intentionally close to
 the scikit-learn workflow: construct an estimator, fit it, inspect ``labels_``,
 and then use CLASSIX-specific explanation tools when needed.
 
-Example 1: Fast clustering with a scikit-learn-like API
--------------------------------------------------------
+For a downloadable example covering preprocessing, prediction, explanations
+and parameter selection with ``GridSearchCV``, see :doc:`sklearn`.
+
+Example 1: Clustering with the scikit-learn estimator API
+---------------------------------------------------------
 
 For standard numerical data, the default Euclidean configuration is often a
 good first run. CLASSIX exposes familiar methods while also keeping information
@@ -28,7 +31,7 @@ about the aggregation groups that produced the clusters.
    )
 
    clx = CLASSIX(radius=0.45, minPts=10, verbose=0)
-   labels = clx.fit_transform(X)
+   labels = clx.fit_predict(X)
 
    print(np.unique(labels).size)
    print(clx.clusterSizes_)

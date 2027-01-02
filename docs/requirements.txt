@@ -1,1 +1,9 @@
-sphinx_rtd_theme
+Sphinx==9.1.1
+sphinx-rtd-theme==3.1.1
+
+# Imports used by autodoc and the scikit-learn example in an unbuilt checkout.
+numpy>=1.22,<3
+scipy>=1.13
+pandas
+scikit-learn>=1.0
+matplotlib>=3.5

@@ -17,7 +17,7 @@
 [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/classixclustering.svg)](https://anaconda.org/conda-forge/classixclustering)
 [![Download Status](https://static.pepy.tech/badge/classixclustering)](https://pypi.org/project/classixclustering/)
 [![Download Status](https://img.shields.io/pypi/dm/classixclustering.svg?label=PyPI%20downloads)](https://pypi.org/project/classixclustering/)
-[![Documentation Status](https://readthedocs.org/projects/classix/badge/?version=stable)](https://classix.readthedocs.io/en/latest/?badge=stable)
+[![Documentation Status](https://readthedocs.org/projects/classix/badge/?version=latest)](https://classix.readthedocs.io/en/latest/?badge=latest)
 
 
 <!---[![PyPI pyversions](https://img.shields.io/pypi/pyversions/ClassixClustering.svg)](https://pypi.python.org/pypi/ClassixClustering/)-->
@@ -91,6 +91,8 @@ model = make_pipeline(StandardScaler(), CLASSIX(radius=0.4, verbose=0))
 labels = model.fit_predict(X[:800])
 new_labels = model.predict(X[800:])
 ```
+
+参阅 [scikit-learn 集成指南](https://classix.readthedocs.io/en/latest/sklearn.html) 或运行[完整示例](demos/sklearn_pipeline.py)，了解如何解释训练样本的聚类结果，以及在有参考标签时如何用 `GridSearchCV` 选择 `radius` 和 `minPts`。
 
 ## explain 方法
 

@@ -77,6 +77,10 @@ Example usage:
     clx = CLASSIX(sorting='pca', verbose=1)
     labels = clx.fit_predict(X)
 
+See the `scikit-learn guide <https://classix.readthedocs.io/en/latest/sklearn.html>`_
+for a pipeline that scales features, predicts labels for new samples and
+tunes CLASSIX with reference labels using ``GridSearchCV``.
+
 
 ----------
 Citation

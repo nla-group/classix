@@ -17,7 +17,7 @@
 [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/classixclustering.svg)](https://anaconda.org/conda-forge/classixclustering)
 [![Download Status](https://static.pepy.tech/badge/classixclustering)](https://pypi.org/project/classixclustering/)
 [![Download Status](https://img.shields.io/pypi/dm/classixclustering.svg?label=PyPI%20downloads)](https://pypi.org/project/classixclustering/)
-[![Documentation Status](https://readthedocs.org/projects/classix/badge/?version=stable)](https://classix.readthedocs.io/en/latest/?badge=stable)
+[![Documentation Status](https://readthedocs.org/projects/classix/badge/?version=latest)](https://classix.readthedocs.io/en/latest/?badge=latest)
 
 
 <!---[![PyPI pyversions](https://img.shields.io/pypi/pyversions/ClassixClustering.svg)](https://pypi.python.org/pypi/ClassixClustering/)-->
@@ -91,6 +91,8 @@ model = make_pipeline(StandardScaler(), CLASSIX(radius=0.4, verbose=0))
 labels = model.fit_predict(X[:800])
 new_labels = model.predict(X[800:])
 ```
+
+See the [scikit-learn guide](https://classix.readthedocs.io/en/latest/sklearn.html) or run the [complete example](demos/sklearn_pipeline.py) to explain a training assignment and tune `radius` and `minPts` with `GridSearchCV` when reference labels are available.
 
 ## The explain method
 

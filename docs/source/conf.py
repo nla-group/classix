@@ -28,7 +28,6 @@ autodoc_default_options = {
     'undoc-members': True,
     'show-inheritance': True,
 }
-autodoc_mock_imports = ['spmv']
 autosummary_generate = True
 napoleon_google_docstring = False
 napoleon_numpy_docstring = True

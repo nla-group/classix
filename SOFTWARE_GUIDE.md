@@ -140,14 +140,30 @@ Every behavior change should include a regression test. Tests should cover both 
 
 ## 7. Building documentation
 
-Install Sphinx and the documentation requirements used by the project, then run:
+From the repository root, use a clean Python 3.12 environment and run
+the same checks as the Documentation workflow.
 
 ```bash
-cd docs
-make html
+python -m pip install -r docs/requirements.txt
+python -m demos.sklearn_pipeline
+python -m sphinx -W -b html docs/source docs/build/html
 ```
 
-The generated site is written to `docs/build/html/`. Public methods and attributes should have NumPy-style docstrings. User-facing behavior changes should update the API reference and at least one example.
+Open `docs/build/html/index.html` to preview the site. Sphinx reads the
+version and API from the checked-out Python sources. An uncompiled checkout
+uses the Python backend and can emit Cython availability warnings when
+running the example. The guide includes the script from
+`demos/sklearn_pipeline.py` directly, so keep its section markers in sync
+with `docs/source/sklearn.rst`.
+
+Read the Docs builds the site using `.readthedocs.yaml` and the project's
+GitHub integration. The GitHub Actions job checks the example and HTML build
+independently. A push to `master` should refresh `latest`. Release tags build
+from the files in that tag, so documentation added after a release appears
+on `latest` first.
+
+Use NumPy-style docstrings for public methods and attributes. Update the
+API reference and at least one example for user-facing behavior changes.
 
 ## 8. Adding a metric
 

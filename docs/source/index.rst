@@ -8,12 +8,12 @@ CLASSIX documentation
        <p class="clx-eyebrow">Fast, scalable, explainable clustering</p>
        <h1>CLASSIX turns sorted data into interpretable clusters.</h1>
        <p class="clx-lede">
-         CLASSIX combines a familiar scikit-learn-like API with a two-stage
-         sorting, aggregation, and merging workflow. It is designed for large
-         exploratory clustering tasks where speed and explanation both matter.
+         Fit a scikit-learn pipeline, assign new samples and trace each
+         assignment back to the groups that formed the cluster.
        </p>
        <div class="clx-actions">
          <a class="clx-button clx-button-primary" href="quickstart.html">Quick start</a>
+         <a class="clx-button" href="sklearn.html">scikit-learn</a>
          <a class="clx-button" href="examples.html">Examples</a>
          <a class="clx-button" href="api_reference.html">API reference</a>
        </div>
@@ -29,8 +29,7 @@ CLASSIX documentation
    </section>
 
 CLASSIX is a fast, scalable, and explainable clustering package with a
-scikit-learn-like estimator interface. The algorithm is built around a simple
-two-stage idea:
+scikit-learn estimator interface. It clusters data in two stages.
 
 1. **Aggregation** sorts the data and greedily groups nearby samples around
    representative starting points.
@@ -122,6 +121,7 @@ Contents
    :maxdepth: 2
 
    quickstart
+   sklearn
    features
    examples
    clustering_tutorial

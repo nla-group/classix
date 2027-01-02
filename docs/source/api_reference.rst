@@ -3,7 +3,8 @@ API reference
 
 This page documents the public Python API exported by ``classix`` and the main
 pure-Python implementation modules. Most users should start with
-:class:`classix.CLASSIX`.
+:class:`classix.CLASSIX`. See :doc:`sklearn` for a runnable pipeline,
+out-of-sample prediction and parameter selection.
 
 Estimator
 ---------
