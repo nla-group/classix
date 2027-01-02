@@ -40,7 +40,8 @@ jobs:
         os: [ubuntu-24.04]
         include:
           - {os: windows-latest, python-version: '3.12'}
-          - {os: macos-15, python-version: '3.12'}
+          # Reserve Apple Silicon for the arm64 wheel build in wheels.yml.
+          - {os: macos-15-intel, python-version: '3.12'}
     steps:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
